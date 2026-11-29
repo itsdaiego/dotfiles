@@ -1,6 +1,6 @@
 ---
 name: rename-session
-description: Rename the current agent session to reflect what it is actually about, not the literal text of the first message. Use when the user asks to rename, relabel, or retitle this session or chat, says the session name is wrong, stale, or just echoes the first prompt, or runs /rename-session. Works with Pi sessions, local Herdr panes, Rex agent entries, Claude Code Remote sessions, or any combination of them, and updates every naming surface that applies.
+description: Rename the current agent session to reflect what it is actually about, not the literal text of the first message. Use when the user asks to rename, relabel, or retitle this session, terminal, or chat, says the name is wrong, stale, or just echoes the first prompt, or runs /rename-session. Works with Pi sessions, local Herdr panes, Rex terminal blocks, Claude Code Remote sessions, or any combination of them, and updates every naming surface that applies.
 ---
 
 # Rename session
@@ -34,11 +34,14 @@ every naming surface this session actually has, instead of guessing which one ap
      slug — dashes only, no spaces, no punctuation, no freeform text — 2–5 words, at most 32
      characters. Run `herdr agent rename "$HERDR_PANE_ID" "<slug>"`. Never rename a subagent's pane
      — only the root agent for the current pane.
-   - **Rex agent session (local)**: true when `$REX_SESSION` and `$REX_BLOCK` are set and either
-     `rex` is on `PATH` or `$REX_BIN_DIR/rex` is executable. Rex represents the current agent in
-     the sidebar with its terminal block, so rename that block rather than the containing Rex
-     workspace. Use the same lowercase ASCII kebab-case convention as Herdr: dashes only, no spaces
-     or punctuation, 2–5 words, and at most 32 characters. Run
+   - **Rex terminal block (local)**: true when `$REX_SESSION` and `$REX_BLOCK` are set and either
+     `rex` is on `PATH` or `$REX_BIN_DIR/rex` is executable. A Rex terminal still applies when Pi's
+     `set_agent_session_name` tool is unavailable. Treat the Rex environment variables as an
+     independent naming surface instead of requiring a Pi or Herdr surface too. Rex represents the
+     current agent in the sidebar with its terminal block, so an ordinary request to rename "this
+     session" or "this terminal" renames that block rather than the containing Rex workspace. Use
+     the same lowercase ASCII kebab-case convention as Herdr: dashes only, no spaces or punctuation,
+     2–5 words, and at most 32 characters. Run
      `rex block rename -s "$REX_SESSION" "$REX_BLOCK" "<slug>"`; when `rex` is not on `PATH`, run
      `"$REX_BIN_DIR/rex" block rename -s "$REX_SESSION" "$REX_BLOCK" "<slug>"`. After a successful
      explicit rename, pin the label so automatic naming does not overwrite it:
@@ -61,7 +64,8 @@ every naming surface this session actually has, instead of guessing which one ap
    label, use it exactly when the target accepts it, even when it is a single word such as `eve`.
 
 4. **Report back** which surface(s) were renamed and to what, or why a surface was skipped (not
-   detected, command failed, etc.). Do not report success for a surface that was not actually
+   detected, command failed, etc.). Report a Rex rename as the current terminal block, not the
+   containing Rex session or workspace. Do not report success for a surface that was not actually
    detected as applicable.
 
 ## When not to rename

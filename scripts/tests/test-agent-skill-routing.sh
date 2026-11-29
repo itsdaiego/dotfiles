@@ -52,6 +52,12 @@ test -f .claude/skills/rename-session/SKILL.md
 test -f .codex/skills/rename-session/SKILL.md
 test -f .pi/agent/skills/rename-session/SKILL.md
 test -f .pi/pi-personal/skills/rename-session/SKILL.md
+rename_session_skill=.agent-customizations/rename-session/SKILL.md
+grep -F 'Rex terminal blocks' "$rename_session_skill" >/dev/null
+grep -F '**Rex terminal block (local)**' "$rename_session_skill" >/dev/null
+grep -F "A Rex terminal still applies when Pi's" "$rename_session_skill" >/dev/null
+grep -F '`set_agent_session_name` tool is unavailable.' "$rename_session_skill" >/dev/null
+grep -F 'Report a Rex rename as the current terminal block' "$rename_session_skill" >/dev/null
 test -f .claude/skills/worktree-sweep/SKILL.md
 test -f .codex/skills/worktree-sweep/SKILL.md
 test -f .pi/agent/skills/worktree-sweep/SKILL.md
