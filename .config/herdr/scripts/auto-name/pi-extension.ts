@@ -11,11 +11,11 @@ const rexSession = process.env.REX_SESSION;
 const rexBlock = process.env.REX_BLOCK;
 const rexEnabled = !!rexSession && !!rexBlock;
 const namingContext =
-  "The current interactive Pi session has no meaningful name. Before substantive work, " +
-  "infer a concise task description from the user's prompt. Convert it to a lowercase " +
-  "ASCII kebab-case slug with two to five useful words and at most 32 characters, then " +
-  "call `set_agent_session_name` with that slug. Name the underlying task rather than " +
-  "copying the prompt, a file path, or an attachment name. Do not name subagents.";
+  "This interactive Pi session has no meaningful name. Your next action must be calling " +
+  "`set_agent_session_name` before answering or taking any other action. Infer a concise " +
+  "task description from the user's prompt and convert it to a lowercase ASCII kebab-case " +
+  "slug with two to five useful words and at most 32 characters. Name the underlying task " +
+  "rather than copying the prompt, a file path, or an attachment name. Do not name subagents.";
 
 export function normalizeSessionName(value: string): string {
   const normalized = value

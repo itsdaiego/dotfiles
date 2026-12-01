@@ -1,22 +1,15 @@
-const ATTACHMENT_PREFIX = /^(?:\[(?:Image|Attachment)\s+\d+\]\s*)+/i;
-
-function normalizeTask(text: string): string {
-  return text.replace(/\s+/g, " ").trim().replace(ATTACHMENT_PREFIX, "").trim();
+function normalizeSessionName(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[^\x00-\x7F]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
-export function findInitialTaskPrompt(prompts: string[]): string {
-  for (const prompt of prompts) {
-    const normalized = normalizeTask(prompt);
-    if (normalized) return normalized;
-  }
-  return "";
-}
-
-export function buildRexAgentTitle(text: string, workspace: string, maxLength = 72): string {
+export function buildRexAgentTitle(sessionName: string, _workspace: string, maxLength = 72): string {
   const prefix = "π - ";
-  const task = normalizeTask(text);
-  const fallback = normalizeTask(workspace) || "pi";
-  const content = task || fallback;
+  const content = normalizeSessionName(sessionName) || "pi";
   const fullTitle = `${prefix}${content}`;
 
   if ([...fullTitle].length <= maxLength) {
@@ -32,7 +25,7 @@ export function buildRexAgentTitle(text: string, workspace: string, maxLength = 
     /\S/.test(characters[available - 1] ?? "") &&
     /\S/.test(characters[available] ?? "");
   if (cutsInsideWord) {
-    shortened = shortened.replace(/\s+\S*$/, "") || shortened;
+    shortened = shortened.replace(/(?:-[^-]*|\s+\S*)$/, "") || shortened;
   }
 
   return `${prefix}${shortened}…`;

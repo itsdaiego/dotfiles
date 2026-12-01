@@ -57,8 +57,9 @@ test("names the Pi session semantically and mirrors it to the current Rex agent"
     { systemPrompt: "base prompt" },
     { mode: "tui" },
   );
-  assert.match(first.systemPrompt, /infer a concise task description/);
+  assert.match(first.systemPrompt, /next action must be calling/);
   assert.match(first.systemPrompt, /set_agent_session_name/);
+  assert.match(first.systemPrompt, /before answering or taking any other action/);
 
   await state.namingTool.execute("call-1", { name: "Rex Session Rename" });
   assert.equal(state.getName(), "rex-session-rename");

@@ -1,29 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildRexAgentTitle, findInitialTaskPrompt } from "../lib/rex-agent-title.ts";
+import { buildRexAgentTitle } from "../lib/rex-agent-title.ts";
 
-test("uses the latest request instead of the generic Pi workspace title", () => {
+test("uses the semantic Pi session name instead of the raw request", () => {
   assert.equal(
-    buildRexAgentTitle('[Image 1]  it just says "pi"   how am i supposed to know which agent is which', "daiego"),
-    'π - it just says "pi" how am i supposed to know which agent is which',
+    buildRexAgentTitle(
+      "fix-pi-session-names",
+      "https://butlerlabs.slack.com/archives/example",
+    ),
+    "π - fix-pi-session-names",
+  );
+});
+
+test("never puts a raw link in the Rex title while naming is pending", () => {
+  assert.equal(
+    buildRexAgentTitle("", "https://butlerlabs.slack.com/archives/example"),
+    "π - pi",
   );
 });
 
 test("keeps titles short enough for the Rex picker", () => {
   assert.equal(
-    buildRexAgentTitle("make rex show a useful task name for every open agent in the quick switcher", "daiego", 48),
-    "π - make rex show a useful task name for every…",
+    buildRexAgentTitle("make-rex-show-semantic-session-names", "eve", 20),
+    "π - make-rex-show…",
   );
-});
-
-test("keeps the first task prompt when later requests are vague", () => {
-  assert.equal(
-    findInitialTaskPrompt(["match Rex fonts to Kitty", "don't see it"]),
-    "match Rex fonts to Kitty",
-  );
-});
-
-test("falls back to the workspace before the first request", () => {
-  assert.equal(buildRexAgentTitle("", "daiego"), "π - daiego");
 });

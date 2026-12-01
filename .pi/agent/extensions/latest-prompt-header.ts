@@ -1,13 +1,11 @@
-import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
-import { buildRexAgentTitle, findInitialTaskPrompt } from "./lib/rex-agent-title.ts";
+import { buildRexAgentTitle } from "./lib/rex-agent-title.ts";
 import { replaceReferences } from "./resume-screenshot-paths.ts";
 
 /** Keep the latest submitted request in a one-line overlay at screen row zero. */
 export default function latestPromptHeader(pi: ExtensionAPI) {
   let latestPrompt = "";
-  let taskPrompt = "";
   let requestRender: (() => void) | undefined;
   let overlayHandle: { hide(): void; unfocus(): void } | undefined;
 
@@ -16,7 +14,7 @@ export default function latestPromptHeader(pi: ExtensionAPI) {
   }
 
   function updateTerminalTitle(ctx: ExtensionContext): void {
-    ctx.ui.setTitle(buildRexAgentTitle(taskPrompt, path.basename(ctx.cwd)));
+    ctx.ui.setTitle(buildRexAgentTitle(pi.getSessionName() ?? "", ctx.cwd));
   }
 
   function restorePrompts(ctx: ExtensionContext): void {
@@ -38,7 +36,6 @@ export default function latestPromptHeader(pi: ExtensionAPI) {
     }
 
     latestPrompt = prompts.at(-1) ?? "";
-    taskPrompt = findInitialTaskPrompt(prompts);
   }
 
   function showOverlay(ctx: ExtensionContext): void {
@@ -91,9 +88,13 @@ export default function latestPromptHeader(pi: ExtensionAPI) {
   pi.on("input", (event, ctx) => {
     if (ctx.mode !== "tui") return;
     latestPrompt = toOneLine(event.text);
-    taskPrompt ||= findInitialTaskPrompt([latestPrompt]);
     updateTerminalTitle(ctx);
     requestRender?.();
+  });
+
+  pi.on("session_info_changed", (_event, ctx) => {
+    if (ctx.mode !== "tui") return;
+    updateTerminalTitle(ctx);
   });
 
   pi.on("session_shutdown", () => {
