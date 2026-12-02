@@ -49,6 +49,14 @@ Rex's sidebar text setting caps out at 15pt in its own UI, and the sidebar is pi
 
 A Rex update can overwrite this patch and reset the sidebar to its default size and width. The settings UI's own size control still caps at 15pt; using it can also reset the patched value.
 
+## Agent recovery after a Rex restart
+
+Pi 1.5 does not implement Rex's Program Resume Protocol. The global `.pi/agent/extensions/rex-program-resume.ts` extension fills that gap. On each interactive session start, it reports an authenticated `pi --session <absolute-session-file>` command through OSC 7577. It keeps the Rex token inside the Pi process so tools and child processes do not inherit it.
+
+Rex trusts those commands only when the session file is below the shared `~/.pi/agent/sessions` directory used by `pi` and `pi-work`. The rule lives near the top of `init.lua`. Pi Personal is intentionally excluded because it needs its separate configuration root restored as well as its session file; a plain `pi --session` command would reopen it with the work profile.
+
+After changing this integration, run the extension test and `rex config check`. In a live Pi pane, `rex block call -b "$REX_BLOCK" program_resume_records` should show one chosen, trusted record whose program is the active Pi profile.
+
 ## Session naming and notifications
 
 New interactive Pi sessions receive a semantic Pi session name on their first prompt. That persisted Pi name appears in `/resume` and Pi Pocket, and the integration mirrors it to the Rex sidebar entry for the agent's terminal block. The containing Rex session remains the workspace. The `rename-session` skill supports Pi, Herdr, Rex, and Claude Code Remote as naming targets; see `.agent-customizations/rename-session/SKILL.md`. Rex also shows a macOS notification when an agent finishes while Rex is in the background (no sound or Dock badge, matching the Herdr setup), configured in the same preferences file as the sidebar patch.

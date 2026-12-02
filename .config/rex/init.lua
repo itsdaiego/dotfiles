@@ -5,6 +5,16 @@
 rex.mode("tmux_prefix", { exclusive = true })
 rex.bind("ctrl+b", "client.mode.enter", { name = "tmux_prefix", once = true })
 
+-- Trust the exact session-file command reported by the Pi 1.5 resume extension.
+-- Only files below the shared work-profile session directory are allowed.
+rex.set("resume.trust.pi-session-file", {
+  command = {
+    "pi",
+    "--session",
+    rex.match.under("~/.pi/agent/sessions"),
+  },
+})
+
 -- Sessions and agents. These open as large floating panes because Rex's native
 -- switchers have a fixed size that is too small on the vertical display.
 local function picker_snapshot()
