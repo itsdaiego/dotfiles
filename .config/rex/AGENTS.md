@@ -49,6 +49,24 @@ Rex's sidebar text setting caps out at 15pt in its own UI, and the sidebar is pi
 
 A Rex update can overwrite this patch and reset the sidebar to its default size and width. The settings UI's own size control still caps at 15pt; using it can also reset the patched value.
 
+## Status row backgrounds patch
+
+Rex marks a working agent with three small dots and a finished agent with a small blue dot, which are hard to notice. `patches/RexStatusRows.m` is a small dylib that paints the whole sidebar row instead, using the active Rex theme's colors:
+
+- Working: the theme's yellow (ANSI 3), with a slow pulse.
+- Finished and not yet checked: the theme's blue (ANSI 4).
+- Everything else, including finished sessions you already looked at: no background.
+
+A finished row counts as unchecked only when it went from working to done while it was not the selected row in the active Rex window. Selecting the row clears it. Rows that are already done when Rex starts count as checked, so a Rex restart also clears every blue row. The seen state is keyed by the row's title because Rex recycles row views.
+
+The dylib finds the row views by Objective-C class name (`TabItemView`, `TabStatusIndicatorView`, `TabStatusDotView`) and reads the row's `isSelected` ivar by name through the runtime. It does not hardcode Swift memory offsets. When a Rex update renames those classes, the hooks are skipped and Rex runs unchanged.
+
+Apply or reapply after a Rex update with `python3 .config/rex/patches/patch-status-rows.py --restart`. The script backs up the untouched app to `~/Library/Application Support/com.superlogical.rex/Patches/Rex-<build>-original.app` the first time it sees a build. Then it builds the dylib into `Contents/Frameworks`, adds one weak load command to the Rex executable, and re-signs the app ad hoc with `com.apple.security.cs.disable-library-validation` added to Rex's existing entitlements. The load command is weak, so Rex still starts if the dylib is missing. The sidebar font patch is separate and must also be reapplied after an update.
+
+Tune it with `defaults write com.superlogical.rex <key> <value>`; colors follow theme changes live, other keys apply after a restart: `RexStatusRows.enabled`, `RexStatusRows.workingANSI`, `RexStatusRows.doneANSI`, `RexStatusRows.workingAlpha`, `RexStatusRows.doneAlpha`, `RexStatusRows.pulseWorking`, `RexStatusRows.cornerRadius`, `RexStatusRows.insetX`, `RexStatusRows.insetY`, and `RexStatusRows.includeTabBar`. Set `RexStatusRows.debug` to `YES` to log row state changes to `~/Library/Logs/RexStatusRows.log`; with debug on, `touch ~/Library/Logs/RexStatusRows.dump` logs every row's view tree.
+
+Run `python3 -m unittest tests.test_patch_status_rows` from `.config/rex` after changing the patch.
+
 ## Agent recovery after a Rex restart
 
 Pi 1.5 does not implement Rex's Program Resume Protocol. The global `.pi/agent/extensions/rex-program-resume.ts` extension fills that gap. On each interactive session start, it reports an authenticated `pi --session <absolute-session-file>` command through OSC 7577. It keeps the Rex token inside the Pi process so tools and child processes do not inherit it.
