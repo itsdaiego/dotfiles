@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 
+import { MODEL_CANDIDATES } from "./_jev-auto-policy.ts";
 import { createPocketJevAuto, resolvePiAiEntryForJiti } from "./jev-auto.ts";
 
 function model(provider: string, id: string) {
@@ -60,6 +61,18 @@ function completedStream(chosen: ReturnType<typeof model>) {
   return stream;
 }
 
+test("offers only GPT-6 families without obsolete GPT-5.6 options", () => {
+  assert.deepEqual(
+    MODEL_CANDIDATES.map(({ provider, id }) => `${provider}/${id}`),
+    [
+      "openai-codex/gpt-6-luna",
+      "openai-codex/gpt-6-sol",
+      "openai-codex/gpt-6.1-terra",
+      "openai-codex/gpt-6.1-sol",
+    ],
+  );
+});
+
 test("registers Auto (Jev), routes a task, and tells the matching Pocket session", async () => {
   const providerConfigs = new Map<string, any>();
   let messageSent: ((event: any) => void) | undefined;
@@ -70,12 +83,15 @@ test("registers Auto (Jev), routes a task, and tells the matching Pocket session
   const clients: Array<{ entry: string; access?: string }> = [];
   const events: Array<{ event: string; data: unknown }> = [];
   let routeHandler: ((request: any) => unknown) | undefined;
-  const chosen = model("pi-claude-cli", "claude-sonnet-5-5");
+  const chosen = model("openai-codex", "gpt-6.1-terra");
+  const claudeModel = model("pi-claude-cli", "claude-sonnet-5-5");
   const runtime = {
     getAvailable: async () => [
-      model("openai-codex", "gpt-5.6-sol"),
+      model("openai-codex", "gpt-6-luna"),
       model("openai-codex", "gpt-6-sol"),
       chosen,
+      model("openai-codex", "gpt-6.1-sol"),
+      claudeModel,
     ],
     getAvailableOfType: async () => [{ provider: "typesafe", id: "jev-latest" }],
     classify: async () => {
@@ -85,7 +101,7 @@ test("registers Auto (Jev), routes a task, and tells the matching Pocket session
         answers: {
           model: {
             type: "choice",
-            choice: classifyCalls === 1 ? "claude_sonnet_5_5" : "gpt_6_sol",
+            choice: classifyCalls === 1 ? "gpt_6_1_terra" : "gpt_6_sol",
             probabilities: {},
             confidence: 1,
           },
@@ -132,7 +148,7 @@ test("registers Auto (Jev), routes a task, and tells the matching Pocket session
         id: "pi-claude-cli",
         name: "pi-claude-cli",
         baseUrl: "pi-claude-cli",
-        getModels: () => [chosen],
+        getModels: () => [claudeModel],
         streamSimple: runtime.streamSimple,
       },
     }),
@@ -160,15 +176,15 @@ test("registers Auto (Jev), routes a task, and tells the matching Pocket session
   );
   const result = await stream.result();
 
-  assert.equal(result.provider, "pi-claude-cli");
-  assert.equal(result.model, "claude-sonnet-5-5");
+  assert.equal(result.provider, "openai-codex");
+  assert.equal(result.model, "gpt-6.1-terra");
   assert.deepEqual(notices, [
-    { message: "Jev chose Claude Sonnet 5.5.", conversationId: 42 },
+    { message: "Jev chose GPT-6.1 Terra.", conversationId: 42 },
   ]);
   assert.deepEqual(events, [
     {
       event: "route",
-      data: { conversationId: 42, label: "Claude Sonnet 5.5" },
+      data: { conversationId: 42, label: "GPT-6.1 Terra" },
     },
   ]);
   assert.deepEqual(
@@ -176,7 +192,7 @@ test("registers Auto (Jev), routes a task, and tells the matching Pocket session
       params: { conversation: "42" },
       sessions: () => [{ id: 42 }],
     }),
-    { label: "Claude Sonnet 5.5" },
+    { label: "GPT-6.1 Terra" },
   );
   assert.deepEqual(
     routeHandler?.({
@@ -197,7 +213,7 @@ test("registers Auto (Jev), routes a task, and tells the matching Pocket session
     },
     { sessionId: "session-42", reasoning: "high" },
   );
-  assert.equal((await continuation.result()).model, "claude-sonnet-5-5");
+  assert.equal((await continuation.result()).model, "gpt-6.1-terra");
   assert.equal(classifyCalls, 1);
   assert.equal(notices.length, 1);
 

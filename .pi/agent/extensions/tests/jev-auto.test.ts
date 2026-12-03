@@ -45,7 +45,7 @@ function createHarness(options?: {
           answers: {
             model: {
               type: "choice",
-              choice: options?.classifierChoice ?? "gpt_5_6_sol",
+              choice: options?.classifierChoice ?? "gpt_6_sol",
               probabilities: {},
               confidence: 1,
             },
@@ -59,7 +59,7 @@ function createHarness(options?: {
   return { definition, ctx, classifyCalls, statuses };
 }
 
-test("registers one selectable virtual model with the six requested physical models", () => {
+test("registers one selectable virtual model without obsolete GPT-5.6 options", () => {
   const { definition } = createHarness();
 
   assert.equal(definition.provider, "jev");
@@ -68,33 +68,48 @@ test("registers one selectable virtual model with the six requested physical mod
   assert.deepEqual(
     MODEL_CANDIDATES.map(({ provider, id }) => `${provider}/${id}`),
     [
-      "openai-codex/gpt-5.6-luna",
-      "openai-codex/gpt-5.6-sol",
       "openai-codex/gpt-6-luna",
       "openai-codex/gpt-6-sol",
-      "pi-claude-cli/claude-sonnet-5-5",
-      "pi-claude-cli/claude-opus-5-5",
+      "openai-codex/gpt-6.1-terra",
+      "openai-codex/gpt-6.1-sol",
     ],
   );
 });
 
-test("asks Jev to select an available model for each new user task", async () => {
-  const { definition, ctx, classifyCalls, statuses } = createHarness({ classifierChoice: "claude_opus_5_5" });
-  const request = {
-    reason: "user",
-    thinkingLevel: "high",
-    messages: [
-      { role: "user", content: "Trace a subtle race across the worker system." },
-    ],
-  };
+test("falls back to GPT-6 when Jev returns an obsolete GPT-5.6 choice", async () => {
+  const { definition, ctx, classifyCalls, statuses } = createHarness({ classifierChoice: "gpt_5_6_sol" });
 
-  const route = await definition.route(request, ctx);
+  const route = await definition.route(
+    {
+      reason: "user",
+      thinkingLevel: "high",
+      messages: [{ role: "user", content: "Summarize this short Slack thread." }],
+    },
+    ctx,
+  );
 
-  assert.equal(route.model.provider, "pi-claude-cli");
-  assert.equal(route.model.id, "claude-opus-5-5");
+  assert.equal(route.model.provider, "openai-codex");
+  assert.equal(route.model.id, "gpt-6-sol");
   assert.equal(route.thinkingLevel, "high");
   assert.equal(classifyCalls.length, 1);
-  assert.deepEqual(statuses, [{ id: "jev-route", text: "Jev → Claude Opus 5.5" }]);
+  assert.deepEqual(statuses, [{ id: "jev-route", text: "Jev → GPT-6 Sol" }]);
+});
+
+test("routes GPT-6.1 Terra when Jev selects it", async () => {
+  const { definition, ctx, statuses } = createHarness({ classifierChoice: "gpt_6_1_terra" });
+
+  const route = await definition.route(
+    {
+      reason: "user",
+      thinkingLevel: "high",
+      messages: [{ role: "user", content: "Design a careful migration plan." }],
+    },
+    ctx,
+  );
+
+  assert.equal(route.model.provider, "openai-codex");
+  assert.equal(route.model.id, "gpt-6.1-terra");
+  assert.deepEqual(statuses, [{ id: "jev-route", text: "Jev → GPT-6.1 Terra" }]);
 });
 
 test("keeps continuations on the model that started the turn", async () => {
@@ -111,7 +126,26 @@ test("keeps continuations on the model that started the turn", async () => {
   assert.equal(classifyCalls.length, 0);
 });
 
-test("falls back to GPT-5.6 Sol when Jev is unavailable", async () => {
+test("reroutes continuations that came from a model outside the allowlist", async () => {
+  const { definition, ctx, classifyCalls } = createHarness({ classifierChoice: "gpt_6_1_terra" });
+  const previous = { model: model("openai-codex", "gpt-5.6-sol"), thinkingLevel: "xhigh" };
+
+  const route = await definition.route(
+    {
+      reason: "continuation",
+      thinkingLevel: "high",
+      previous,
+      messages: [{ role: "user", content: "Continue the migration." }],
+    },
+    ctx,
+  );
+
+  assert.equal(route.model.provider, "openai-codex");
+  assert.equal(route.model.id, "gpt-6.1-terra");
+  assert.equal(classifyCalls.length, 1);
+});
+
+test("falls back to GPT-6 Sol when Jev is unavailable", async () => {
   const { definition, ctx, classifyCalls } = createHarness({ classifierAvailable: false });
 
   const route = await definition.route(
@@ -124,7 +158,7 @@ test("falls back to GPT-5.6 Sol when Jev is unavailable", async () => {
   );
 
   assert.equal(route.model.provider, "openai-codex");
-  assert.equal(route.model.id, "gpt-5.6-sol");
+  assert.equal(route.model.id, "gpt-6-sol");
   assert.equal(classifyCalls.length, 0);
 });
 

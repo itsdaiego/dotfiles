@@ -30,8 +30,12 @@ function displayChoice(ctx: ExtensionContext, label: string): void {
   ctx.ui?.setStatus(STATUS_ID, `Jev → ${label}`);
 }
 
+function candidateFor(provider: string, id: string) {
+  return MODEL_CANDIDATES.find((candidate) => candidate.provider === provider && candidate.id === id);
+}
+
 function labelFor(provider: string, id: string): string {
-  return MODEL_CANDIDATES.find((candidate) => candidate.provider === provider && candidate.id === id)?.label ?? id;
+  return candidateFor(provider, id)?.label ?? id;
 }
 
 export default function registerJevAuto(pi: ExtensionAPI) {
@@ -45,7 +49,7 @@ export default function registerJevAuto(pi: ExtensionAPI) {
     input: ["text", "image"],
     async route(request, ctx) {
       const sticky = request.reason === "retry" ? request.failed : request.previous;
-      if (request.reason !== "user" && sticky) {
+      if (request.reason !== "user" && sticky && candidateFor(sticky.model.provider, sticky.model.id)) {
         displayChoice(ctx, labelFor(sticky.model.provider, sticky.model.id));
         return routeTo(request, sticky.model, sticky.thinkingLevel ?? request.thinkingLevel);
       }

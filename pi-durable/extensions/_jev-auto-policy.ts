@@ -1,12 +1,10 @@
 import type { Message } from "@earendil-works/pi-ai";
 
 export type CandidateKey =
-  | "gpt_5_6_luna"
-  | "gpt_5_6_sol"
   | "gpt_6_luna"
   | "gpt_6_sol"
-  | "claude_sonnet_5_5"
-  | "claude_opus_5_5";
+  | "gpt_6_1_terra"
+  | "gpt_6_1_sol";
 
 export type ModelCandidate = {
   key: CandidateKey;
@@ -18,51 +16,37 @@ export type ModelCandidate = {
 
 export const MODEL_CANDIDATES: readonly ModelCandidate[] = [
   {
-    key: "gpt_5_6_luna",
-    provider: "openai-codex",
-    id: "gpt-5.6-luna",
-    label: "GPT-5.6 Luna",
-    criterion: "A small, routine task where speed matters most: simple edits, lookups, summaries, or commands.",
-  },
-  {
-    key: "gpt_5_6_sol",
-    provider: "openai-codex",
-    id: "gpt-5.6-sol",
-    label: "GPT-5.6 Sol",
-    criterion: "The dependable default for ordinary coding, debugging, review, and autonomous repository work.",
-  },
-  {
     key: "gpt_6_luna",
     provider: "openai-codex",
     id: "gpt-6-luna",
     label: "GPT-6 Luna",
-    criterion: "A moderately difficult task that benefits from GPT-6 reasoning but should stay responsive.",
+    criterion: "Light, routine OpenAI work where speed matters most: simple edits, lookups, summaries, or commands.",
   },
   {
     key: "gpt_6_sol",
     provider: "openai-codex",
     id: "gpt-6-sol",
     label: "GPT-6 Sol",
-    criterion: "Hard debugging, architecture, broad multi-file changes, or long autonomous work where maximum OpenAI capability is justified.",
+    criterion: "The dependable OpenAI default for ordinary coding, debugging, review, and autonomous repository work.",
   },
   {
-    key: "claude_sonnet_5_5",
-    provider: "pi-claude-cli",
-    id: "claude-sonnet-5-5",
-    label: "Claude Sonnet 5.5",
-    criterion: "Balanced Claude work: code review, UI or prose-heavy tasks, ambiguous requirements, and long-context synthesis.",
+    key: "gpt_6_1_terra",
+    provider: "openai-codex",
+    id: "gpt-6.1-terra",
+    label: "GPT-6.1 Terra",
+    criterion: "Difficult coding and reasoning that benefits from GPT-6.1 while staying below the cost and latency of Sol.",
   },
   {
-    key: "claude_opus_5_5",
-    provider: "pi-claude-cli",
-    id: "claude-opus-5-5",
-    label: "Claude Opus 5.5",
-    criterion: "Exceptionally difficult reasoning, subtle debugging, deep planning, or research where the strongest Claude model is worth the extra cost and latency.",
+    key: "gpt_6_1_sol",
+    provider: "openai-codex",
+    id: "gpt-6.1-sol",
+    label: "GPT-6.1 Sol",
+    criterion: "The hardest coding, architecture, debugging, or long autonomous work where maximum OpenAI capability is justified.",
   },
 ];
 
-const DEFAULT_CANDIDATE: CandidateKey = "gpt_5_6_sol";
-const DIRECT_CANDIDATE: CandidateKey = "gpt_5_6_luna";
+const DEFAULT_CANDIDATE: CandidateKey = "gpt_6_sol";
+const DIRECT_CANDIDATE: CandidateKey = "gpt_6_luna";
 const MAX_CURRENT_REQUEST = 8_000;
 const MAX_RECENT_CONVERSATION = 16_000;
 
