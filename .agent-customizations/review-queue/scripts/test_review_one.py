@@ -4,8 +4,18 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import review_one
+
+
+class ReviewRunnerTest(unittest.TestCase):
+    def test_default_runner_does_not_read_or_write_dashboard(self):
+        with patch("sys.argv", ["review_one.py", "123"]), patch.object(
+            review_one, "run", return_value="result.json"
+        ) as run, patch("builtins.open", side_effect=AssertionError("dashboard used")):
+            review_one.main()
+        run.assert_called_once_with(123, "claude")
 
 
 class ReviewRiskResultTest(unittest.TestCase):

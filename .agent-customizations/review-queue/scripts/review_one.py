@@ -1,4 +1,4 @@
-"""Run one unattended MR review with Claude Code or Pi, then re-render the page.
+"""Run one unattended MR review with Claude Code or Pi, without a dashboard.
 
 Usage: python3 -I review_one.py <iid> [--runner claude|pi] [--no-render]
 
@@ -23,12 +23,9 @@ from queue_lib import (  # noqa: E402
     ADVERSARIAL_DIR,
     BUTLER_REPO,
     LOGS_DIR,
-    PAGE_FILE,
     QUEUE_FILE,
     RESULTS_DIR,
     SKILL_DIR,
-    load_data,
-    render_page,
 )
 
 READ_MR_SKILL = os.path.expanduser("~/.claude/skills/read-mr/SKILL.md")
@@ -152,13 +149,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("iid", type=int)
     ap.add_argument("--runner", choices=["claude", "pi"], default="claude")
-    ap.add_argument("--no-render", action="store_true")
+    ap.add_argument("--no-render", action="store_true", help="Kept for existing reviewer callers; no UI is generated.")
     a = ap.parse_args()
     path = run(a.iid, a.runner)
     print("result", path)
-    if not a.no_render:
-        open(PAGE_FILE, "w").write(render_page(load_data()))
-        print("rendered", PAGE_FILE)
 
 
 if __name__ == "__main__":
