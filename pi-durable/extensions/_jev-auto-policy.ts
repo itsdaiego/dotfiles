@@ -119,15 +119,6 @@ export function buildRoutingContext(messages: readonly Message[]) {
   };
 }
 
-export function latestUserTaskKey(messages: readonly Message[]): string {
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index];
-    if (message?.role !== "user") continue;
-    return `${index}:${textOfContent(message.content).slice(0, MAX_CURRENT_REQUEST)}`;
-  }
-  return `none:${messages.length}`;
-}
-
 function matches(candidate: ModelCandidate, model: ChatModel): boolean {
   return candidate.provider === model.provider && candidate.id === model.id;
 }

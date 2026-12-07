@@ -16,14 +16,16 @@ export { MODEL_CANDIDATES, buildRoutingContext };
 
 const STATUS_ID = "jev-route";
 
-type JevRequest = ModelRouteRequest<never>;
+type JevState = { provider: string; id: string };
+type JevRequest = ModelRouteRequest<JevState>;
 
 function routeTo(
   request: JevRequest,
   model: ModelRoute["model"],
   thinkingLevel = request.thinkingLevel,
-): ModelRoute {
-  return { model, thinkingLevel };
+  state?: JevState,
+): ModelRoute<JevState> {
+  return { model, thinkingLevel, state };
 }
 
 function displayChoice(ctx: ExtensionContext, label: string): void {
@@ -39,7 +41,7 @@ function labelFor(provider: string, id: string): string {
 }
 
 export default function registerJevAuto(pi: ExtensionAPI) {
-  pi.registerVirtualModel({
+  pi.registerVirtualModel<JevState>({
     provider: "jev",
     id: "auto",
     name: "Auto (Jev)",
@@ -54,11 +56,26 @@ export default function registerJevAuto(pi: ExtensionAPI) {
         return routeTo(request, sticky.model, sticky.thinkingLevel ?? request.thinkingLevel);
       }
 
+      if (request.reason === "user" && request.state) {
+        const { provider, id } = request.state;
+        const available = await ctx.modelRegistry.getAvailable();
+        const model = candidateFor(provider, id) && available.find((entry) => entry.provider === provider && entry.id === id);
+        if (model) {
+          displayChoice(ctx, labelFor(provider, id));
+          return routeTo(request, model);
+        }
+      }
+
       const selected = request.reason === "direct"
         ? await directCandidate(ctx.modelRegistry)
         : await chooseCandidate(ctx.modelRegistry, request.messages, request.signal);
       displayChoice(ctx, selected.candidate.label);
-      return routeTo(request, selected.model);
+      return routeTo(
+        request,
+        selected.model,
+        request.thinkingLevel,
+        request.reason === "direct" ? undefined : { provider: selected.model.provider, id: selected.model.id },
+      );
     },
   });
 

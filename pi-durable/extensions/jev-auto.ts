@@ -1,4 +1,4 @@
-/** Adds the Claude CLI models and an Auto (Jev) model that selects a model for each new task. */
+/** Adds the Claude CLI models and an Auto (Jev) model that selects once per session. */
 import { access } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,8 +18,8 @@ import { defineExtension } from "@earendil-works/pi-durable";
 import { createJiti } from "jiti";
 
 import {
+    availableCandidateModels,
     chooseCandidate,
-    latestUserTaskKey,
     type ModelCandidate,
 } from "./_jev-auto-policy.ts";
 
@@ -31,7 +31,7 @@ type PocketHost = {
     agentDir: string;
     registerModelProvider(provider: string, config: Record<string, unknown>): () => void;
     on(
-        event: "message.sent" | "run.started" | "run.ended",
+        event: "run.started" | "run.ended",
         listener: (event: any) => void,
     ): () => void;
     notice(level: "info" | "warning" | "error", message: string, conversationId?: number): void;
@@ -73,7 +73,6 @@ type PocketDependencies = {
 };
 
 type SessionRoute = {
-    taskKey: string;
     candidate: ModelCandidate;
     model: Model<Api>;
 };
@@ -263,7 +262,6 @@ export async function createPocketJevAuto(
     const routes = new Map<string, SessionRoute>();
     const sessionConversations = new Map<string, number>();
     const conversationRoutes = new Map<number, ModelCandidate>();
-    const conversationVersions = new Map<number, number>();
     const pendingRuns: number[] = [];
 
     web.client("jev-auto-client.js", { access: "view" });
@@ -282,12 +280,6 @@ export async function createPocketJevAuto(
         },
         { access: "view" },
     );
-    const messages = host.on("message.sent", ({ conversationId }) => {
-        conversationVersions.set(
-            conversationId,
-            (conversationVersions.get(conversationId) ?? 0) + 1,
-        );
-    });
     const started = host.on("run.started", ({ conversationId }) => {
         pendingRuns.push(conversationId);
     });
@@ -337,18 +329,16 @@ export async function createPocketJevAuto(
             try {
                 const sessionId = options?.sessionId;
                 const conversationId = conversationFor(sessionId);
-                const taskKey = conversationId === undefined
-                    ? latestUserTaskKey(context.messages)
-                    : `${conversationId}:${conversationVersions.get(conversationId) ?? 0}`;
                 const previous = sessionId ? routes.get(sessionId) : undefined;
-                const selected = previous?.taskKey === taskKey
-                    ? previous
-                    : await chooseCandidate(runtime, context.messages, options?.signal);
-                const route: SessionRoute = previous?.taskKey === taskKey
-                    ? previous
-                    : { taskKey, candidate: selected.candidate, model: selected.model };
+                const lastAssistant = context.messages.findLast((message) => message.role === "assistant");
+                const resumed = !previous && lastAssistant?.role === "assistant"
+                    ? (await availableCandidateModels(runtime)).find(({ model }) =>
+                        model.provider === lastAssistant.provider && model.id === lastAssistant.model)
+                    : undefined;
+                const route: SessionRoute = previous ?? resumed ??
+                    await chooseCandidate(runtime, context.messages, options?.signal);
 
-                if (!previous || previous.taskKey !== taskKey) {
+                if (!previous) {
                     if (sessionId) {
                         routes.set(sessionId, route);
                     }
@@ -417,7 +407,6 @@ export async function createPocketJevAuto(
         ],
     });
 
-    web.onDispose(messages);
     web.onDispose(started);
     web.onDispose(ended);
     web.onDispose(removeProvider);

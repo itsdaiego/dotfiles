@@ -126,6 +126,48 @@ test("keeps continuations on the model that started the turn", async () => {
   assert.equal(classifyCalls.length, 0);
 });
 
+test("keeps the first choice across new user turns on the same session branch", async () => {
+  const { definition, ctx, classifyCalls } = createHarness({ classifierChoice: "gpt_6_1_terra" });
+  const first = await definition.route(
+    { reason: "user", thinkingLevel: "high", messages: [{ role: "user", content: "Plan the change." }] },
+    ctx,
+  );
+  const next = await definition.route(
+    {
+      reason: "user",
+      thinkingLevel: "medium",
+      state: first.state,
+      previous: { model: first.model, thinkingLevel: "high" },
+      messages: [{ role: "user", content: "Now make a small edit." }],
+    },
+    ctx,
+  );
+
+  assert.equal(first.model.id, "gpt-6.1-terra");
+  assert.equal(next.model.id, "gpt-6.1-terra");
+  assert.equal(next.thinkingLevel, "medium");
+  assert.equal(classifyCalls.length, 1);
+});
+
+test("reselects when the session's model is no longer available", async () => {
+  const { definition, ctx, classifyCalls } = createHarness({
+    available: [model("openai-codex", "gpt-6-sol"), model("openai-codex", "gpt-6-luna")],
+  });
+  const route = await definition.route(
+    {
+      reason: "user",
+      thinkingLevel: "high",
+      state: { provider: "openai-codex", id: "gpt-6.1-terra" },
+      messages: [{ role: "user", content: "Continue." }],
+    },
+    ctx,
+  );
+
+  assert.equal(route.model.id, "gpt-6-sol");
+  assert.deepEqual(route.state, { provider: "openai-codex", id: "gpt-6-sol" });
+  assert.equal(classifyCalls.length, 1);
+});
+
 test("reroutes continuations that came from a model outside the allowlist", async () => {
   const { definition, ctx, classifyCalls } = createHarness({ classifierChoice: "gpt_6_1_terra" });
   const previous = { model: model("openai-codex", "gpt-5.6-sol"), thinkingLevel: "xhigh" };

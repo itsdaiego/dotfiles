@@ -75,7 +75,6 @@ test("offers only GPT-6 families without obsolete GPT-5.6 options", () => {
 
 test("registers Auto (Jev), routes a task, and tells the matching Pocket session", async () => {
   const providerConfigs = new Map<string, any>();
-  let messageSent: ((event: any) => void) | undefined;
   let runStarted: ((event: any) => void) | undefined;
   let classifyCalls = 0;
   const notices: Array<{ message: string; conversationId?: number }> = [];
@@ -117,7 +116,6 @@ test("registers Auto (Jev), routes a task, and tells the matching Pocket session
       return () => providerConfigs.delete(provider);
     },
     on(event: string, listener: (value: unknown) => void) {
-      if (event === "message.sent") messageSent = listener;
       if (event === "run.started") runStarted = listener;
       return () => {};
     },
@@ -217,21 +215,25 @@ test("registers Auto (Jev), routes a task, and tells the matching Pocket session
   assert.equal(classifyCalls, 1);
   assert.equal(notices.length, 1);
 
-  messageSent?.({ conversationId: 42 });
   const nextTask = providerConfig.streamSimple(
     model("jev", "auto"),
     { messages: [{ role: "user", content: "Now redesign the routing layer." }] },
     { sessionId: "session-42", reasoning: "high" },
   );
-  assert.equal((await nextTask.result()).model, "gpt-6-sol");
-  assert.equal(classifyCalls, 2);
-  assert.deepEqual(notices.at(-1), {
-    message: "Jev chose GPT-6 Sol.",
-    conversationId: 42,
-  });
-  assert.deepEqual(events.at(-1), {
-    event: "route",
-    data: { conversationId: 42, label: "GPT-6 Sol" },
-  });
+  assert.equal((await nextTask.result()).model, "gpt-6.1-terra");
+  assert.equal(classifyCalls, 1);
+  assert.equal(notices.length, 1);
+  assert.equal(events.length, 1);
+
+  const resumed = providerConfig.streamSimple(
+    model("jev", "auto"),
+    { messages: [
+      { role: "assistant", provider: "openai-codex", model: "gpt-6.1-terra", content: "Earlier work." },
+      { role: "user", content: "Continue after reopening the session." },
+    ] },
+    { sessionId: "resumed-session-42", reasoning: "high" },
+  );
+  assert.equal((await resumed.result()).model, "gpt-6.1-terra");
+  assert.equal(classifyCalls, 1);
   assert.ok(disposers.length >= 3);
 });
