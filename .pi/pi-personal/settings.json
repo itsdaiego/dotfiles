@@ -5,11 +5,13 @@
   "packages": [
     "npm:pi-mcp-adapter",
     "npm:pi-vim",
+    "npm:pi-subagents@0.90.0",
     "git:github.com/dmmulroy/pi-claude-cli",
     "npm:@injaneity/pi-computer-use"
   ],
   "extensions": [
-    "/Users/daiego/.pi/agent/extensions/vim-jj.ts"
+    "/Users/daiego/.pi/agent/extensions/vim-jj.ts",
+    "-extensions/subagent/index.ts"
   ],
   "theme": "dark"
 }

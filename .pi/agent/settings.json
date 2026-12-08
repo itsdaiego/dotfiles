@@ -13,9 +13,13 @@
     "npm:@narumitw/pi-btw",
     "npm:@narumitw/pi-goal",
     "npm:pi-vim",
+    "npm:pi-subagents@0.90.0",
     "npm:pi-remote-control@1.0.9",
     "git:github.com/dmmulroy/pi-claude-cli",
     "npm:@injaneity/pi-computer-use"
+  ],
+  "extensions": [
+    "-extensions/subagent/index.ts"
   ],
   "extensionChangelogVersions": {
     "{\"source\":\"npm:pi-mcp-adapter\",\"scope\":\"user\"}": "3.3.0"
