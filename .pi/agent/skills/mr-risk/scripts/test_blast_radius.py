@@ -1,4 +1,4 @@
-"""Tests for the graph-based blast-radius estimate used by the review-risk skill."""
+"""Tests for the graph-based blast-radius estimate used by the mr-risk skill."""
 
 import json
 import subprocess

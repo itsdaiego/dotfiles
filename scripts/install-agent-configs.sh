@@ -119,6 +119,10 @@ retire_renamed_path() {
 }
 
 for old_review_risk_path in \
+  "$HOME/.pi/agent/skills/review-risk" \
+  "$HOME/.pi/pi-personal/skills/review-risk" \
+  "$HOME/.claude/skills/review-risk" \
+  "$HOME/.codex/skills/review-risk" \
   "$HOME/.pi/agent/skills/walle-review-risk" \
   "$HOME/.pi/pi-personal/skills/walle-review-risk" \
   "$HOME/.claude/skills/walle-review-risk" \

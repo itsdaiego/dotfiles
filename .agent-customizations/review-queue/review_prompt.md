@@ -16,9 +16,9 @@ Use the read-mr skill on !{iid}. If you have a Skill tool, invoke `read-mr` with
 
 Use the review-mr skill on !{iid}. If you have a Skill tool, invoke `review-mr` with args `!{iid}`. Otherwise read `{review_mr_skill}` and follow it. It writes `~/Code/.claude/code-reviews/MR-{iid}-review.md`. Do every step it lists, including the check of each finding against existing threads and the re-fetch of the head sha. Ignore its step that presents findings to the user.
 
-## Step 2a: record the private review-risk assessment
+## Step 2a: record the private mr-risk assessment
 
-Use the `review-risk` skill at `{review_risk_skill}` for this MR after you fetch the source and target refs. Follow its full exact-head workflow: deterministic policy and blast radius first, then Jev only when the result is not already unavoidably high. Add its low, medium, high, or unavailable result and the TypeSafe result, skip reason, or error to a `## Review risk (private)` section in the local review file.
+Use the `mr-risk` skill at `{review_risk_skill}` for this MR after you fetch the source and target refs. Follow its full exact-head workflow: deterministic policy and blast radius first, then Jev only when the result is not already unavoidably high. Add its low, medium, high, or unavailable result and the TypeSafe result, skip reason, or error to a `## Review risk (private)` section in the local review file.
 
 This is private metadata for Daiego. Do not add it to the MR description, post it to GitLab, or use it to change the approval verdict. The parent runner independently records the classifier output in the result JSON for the queue page.
 

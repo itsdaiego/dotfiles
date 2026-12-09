@@ -1,5 +1,5 @@
 ---
-name: review-risk
+name: mr-risk
 description: Assess or find Butler merge requests and working trees with the agent-owned review policy, then state whether each needs, should get, or does not need more review. Use for every Butler MR review, risk search, or review-triage request.
 ---
 
@@ -124,7 +124,7 @@ The file `BUILT_FROM`, next to `graphify-out/`, records the Butler commit the gr
 Run the estimate from a checkout that has both revisions. Use the MR's target branch as `--base` and the exact source head as `--head`. The script is `scripts/blast_radius.py` next to this file:
 
 ```sh
-python3 -I ~/.pi/agent/skills/review-risk/scripts/blast_radius.py \
+python3 -I ~/.pi/agent/skills/mr-risk/scripts/blast_radius.py \
   --graph ~/Documents/code-stuff/eve/graphify-intake-full/graphify-out/graph.json \
   --repo <butler checkout> --base origin/master --head <source sha> \
   --prefix src/document_extractor
@@ -181,7 +181,7 @@ For the remaining assessments, build one JSON object with:
 Write the object to a temporary JSON file, then run:
 
 ```sh
-python3 -I ~/.pi/agent/skills/review-risk/scripts/typesafe_risk.py \
+python3 -I ~/.pi/agent/skills/mr-risk/scripts/typesafe_risk.py \
   /path/to/evidence.json --pretty
 ```
 

@@ -17,7 +17,7 @@ Invoking this skill for a specific MR authorizes the ordinary publication steps 
 1. Read every applicable `AGENTS.md` and load the skills required by those rules.
 2. Resolve the MR, repository, source branch, target branch, author, current head SHA, approvals, requested changes, unresolved discussions, conflicts, pipeline, dependencies, and auto-merge state.
 3. Read the complete human and bot feedback. Inspect the diff and relevant code. Treat human-requested correctness fixes and confirmed important bot findings as required. Do not spend time on style-only or speculative bot comments.
-4. For Butler changes, run `review-risk`, including its deterministic policy, TypeSafe Jev signal, and blast-radius check.
+4. For Butler changes, run `mr-risk`, including its deterministic policy, TypeSafe Jev signal, and blast-radius check.
 5. Use one dedicated writable worktree per MR. For Butler Intake work, use the actual Linear ticket ID in the branch and worktree name. Never edit the primary checkout.
 6. Inspect existing dirty work before changing it. Preserve useful work. Back up tracked and untracked state before any rebase, reset, worktree move, or other operation that can make recovery difficult.
 
@@ -93,7 +93,7 @@ Report:
 - fixes made;
 - tests and CI result;
 - conflict, discussion, approval, and auto-merge state;
-- review-risk result and reason;
+- mr-risk result and reason;
 - exact worktree and branch;
 - anything still blocking merge.
 

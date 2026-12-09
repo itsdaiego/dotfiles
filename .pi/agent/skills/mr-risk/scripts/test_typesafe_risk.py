@@ -1,4 +1,4 @@
-"""Tests for the TypeSafe Jev review-risk classifier."""
+"""Tests for the TypeSafe Jev mr-risk classifier."""
 
 import io
 import json

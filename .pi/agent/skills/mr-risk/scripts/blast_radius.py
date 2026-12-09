@@ -43,7 +43,7 @@ SHARED_MIN_DEPENDENTS = 2
 REACH_FOR_TIER = {"hub": "high", "shared": "medium", "leaf": "low"}
 
 # Paths that always need a person, whatever the rest of the assessment says.
-# Patterns match repository-relative paths. Keep this list with the review-risk policy.
+# Patterns match repository-relative paths. Keep this list with the mr-risk policy.
 SENSITIVE_PATHS = [
     ("CI pipeline", re.compile(r"(^|/)\.gitlab-ci\.yml$|^\.gitlab/|(^|/)CODEOWNERS$")),
     ("infrastructure", re.compile(r"^devops/|(^|/)Dockerfile[^/]*$")),

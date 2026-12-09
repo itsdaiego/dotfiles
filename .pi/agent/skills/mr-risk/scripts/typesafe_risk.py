@@ -2,7 +2,7 @@
 """Classify Butler review risk with TypeSafe Jev.
 
 The input is one JSON object containing the exact-head evidence gathered by the
-review-risk skill. The API key is read from TYPESAFE_API_KEY or, when a
+mr-risk skill. The API key is read from TYPESAFE_API_KEY or, when a
 background review process did not inherit the shell environment, from ~/.zshrc
 through a fresh zsh process. The key is never printed.
 """

@@ -41,7 +41,7 @@ python3 -m unittest discover -s .config/herdr/scripts/auto-name/tests -v
 node --experimental-strip-types --test .config/herdr/scripts/auto-name/tests/test_pi_extension.mjs
 python3 -m unittest discover -s .agent-customizations/start-reviewer/scripts -p 'test_*.py' -v
 python3 -m unittest discover -s .agent-customizations/review-queue/scripts -p 'test_*.py' -v
-python3 -m unittest discover -s .pi/agent/skills/review-risk/scripts -p 'test_*.py' -v
+python3 -m unittest discover -s .pi/agent/skills/mr-risk/scripts -p 'test_*.py' -v
 sh scripts/tests/test-backup-worktree-state.sh
 sh scripts/tests/test-install-agent-configs.sh
 sh scripts/tests/test-pi-durable.sh

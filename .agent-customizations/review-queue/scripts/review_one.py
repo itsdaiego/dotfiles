@@ -30,7 +30,7 @@ from queue_lib import (  # noqa: E402
 
 READ_MR_SKILL = os.path.expanduser("~/.claude/skills/read-mr/SKILL.md")
 REVIEW_MR_SKILL = os.path.expanduser("~/.claude/skills/review-mr/SKILL.md")
-REVIEW_RISK_SKILL = os.path.expanduser("~/.pi/pi-work/skills/review-risk")
+REVIEW_RISK_SKILL = os.path.expanduser("~/.pi/pi-work/skills/mr-risk")
 # The two adversarial reviewers run after review-mr, so a run takes longer than a single pass.
 TIMEOUT_S = 75 * 60
 
@@ -40,8 +40,8 @@ CLAUDE_TOOLS = [
     "Bash(git fetch:*)", "Bash(git show:*)", "Bash(git log:*)", "Bash(git diff:*)",
     "Bash(git rev-parse:*)", "Bash(git grep:*)", "Bash(git ls-tree:*)",
     "Bash(python3 -c:*)", "Bash(PYTHONPATH=src/document_extractor python3:*)",
-    "Bash(python3 -I ~/.pi/pi-work/skills/review-risk/scripts/blast_radius.py:*)",
-    "Bash(env -u TYPESAFE_API_KEY python3 -I ~/.pi/pi-work/skills/review-risk/scripts/typesafe_risk.py:*)",
+    "Bash(python3 -I ~/.pi/pi-work/skills/mr-risk/scripts/blast_radius.py:*)",
+    "Bash(env -u TYPESAFE_API_KEY python3 -I ~/.pi/pi-work/skills/mr-risk/scripts/typesafe_risk.py:*)",
     "Bash(rg:*)", "Bash(grep:*)", "Bash(ls:*)", "Bash(cat:*)",
 ]
 
@@ -101,7 +101,7 @@ def runner_env(runner):
 
 
 def attach_review_risk(result_path):
-    """Validate the private exact-head review-risk result written by the runner."""
+    """Validate the private exact-head mr-risk result written by the runner."""
     with open(result_path) as source:
         result = json.load(source)
     review = result[0] if isinstance(result, list) and len(result) == 1 else result
@@ -112,7 +112,7 @@ def attach_review_risk(result_path):
     if not isinstance(risk, dict):
         review["review_risk"] = {
             "available": False,
-            "reason": "The review runner did not return review-risk data.",
+            "reason": "The review runner did not return mr-risk data.",
         }
     elif risk.get("available") and risk.get("risk") not in ("low", "medium", "high"):
         review["review_risk"] = {

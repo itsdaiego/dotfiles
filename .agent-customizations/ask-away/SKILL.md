@@ -51,7 +51,7 @@ Rank the candidate questions by how much harm the gap could cause, then ask the 
 1. Identify the change from the request: an MR or PR link, a number, a branch, or the current conversation. If nothing identifies it, ask for the one reference you need.
 2. Open a read-only worktree at the exact head, following the `explainer` skill's worktree rules, so every quote and line number comes from code the user can open. Reuse an existing worktree at the same commit.
 3. Read the description and the full diff before the first question. Follow the changed code into its callers and into any external service it talks to, far enough to know what happens when a call fails.
-4. For a Butler change, run the `review-risk` assessment before the first question. Add its result to the first message as one line: the risk, the review-attention label, and the reason.
+4. For a Butler change, run the `mr-risk` assessment before the first question. Add its result to the first message as one line: the risk, the review-attention label, and the reason.
 5. Ask `Q1`.
 6. After each answer, reply with:
    - **Feedback:** one to three bullets on what the answer gets right and what the code shows differently, with `path:line` citations.

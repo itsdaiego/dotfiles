@@ -27,6 +27,12 @@ mkdir -p "$stale_root/walle-review-risk" "$test_home/.pi/agent/skills"
 printf 'stale skill\n' >"$stale_root/walle-review-risk/SKILL.md"
 ln -s "$stale_root/walle-review-risk" \
   "$test_home/.pi/agent/skills/walle-review-risk"
+mkdir -p "$stale_root/review-risk" "$test_home/.pi/pi-personal/skills" \
+  "$test_home/.claude/skills" "$test_home/.codex/skills"
+printf 'old risk skill\n' >"$stale_root/review-risk/SKILL.md"
+for profile in .pi/agent .pi/pi-personal .claude .codex; do
+  ln -s "$stale_root/review-risk" "$test_home/$profile/skills/review-risk"
+done
 HOME=$test_home "$repo_dir/scripts/install-agent-configs.sh" >/dev/null
 
 test ! -L "$test_home/.config/herdr/scripts"
@@ -37,8 +43,11 @@ grep -Fx 'stale hook' \
   "$stale_root/.config/herdr/scripts/auto-name/user_prompt_hook.py" >/dev/null
 test ! -e "$test_home/.pi/agent/skills/walle-review-risk"
 test ! -L "$test_home/.pi/agent/skills/walle-review-risk"
-test "$(readlink "$test_home/.pi/agent/skills/review-risk/SKILL.md")" = \
-  "$stable_repo_dir/.pi/agent/skills/review-risk/SKILL.md"
+test "$(readlink "$test_home/.pi/agent/skills/mr-risk/SKILL.md")" = \
+  "$stable_repo_dir/.pi/agent/skills/mr-risk/SKILL.md"
+test ! -e "$test_home/.pi/agent/skills/review-risk"
+test ! -L "$test_home/.pi/agent/skills/review-risk"
+test -f "$stale_root/review-risk/SKILL.md"
 test ! -L "$stale_root/walle-review-risk/SKILL.md"
 grep -Fx 'stale skill' "$stale_root/walle-review-risk/SKILL.md" >/dev/null
 test ! -e "$test_home/.pi/agent/sessions/$(basename -- "$generated_source")"
@@ -67,12 +76,16 @@ test "$(readlink "$test_home/.codex-personal/skills")" = "$test_home/.codex/skil
 test "$(readlink "$test_home/.codex/rules/default.rules")" = "$stable_repo_dir/.codex/rules/default.rules"
 test "$(readlink "$test_home/.codex-personal/rules/default.rules")" = "$test_home/.codex/rules/default.rules"
 test ! -e "$test_home/.claude/skills/walle-review-risk"
-test "$(readlink "$test_home/.claude/skills/review-risk")" = \
-  "$stable_repo_dir/.pi/agent/skills/review-risk"
-test "$(readlink "$test_home/.codex/skills/review-risk")" = \
-  "$stable_repo_dir/.pi/agent/skills/review-risk"
-test "$(readlink "$test_home/.pi/pi-personal/skills/review-risk")" = \
-  "$stable_repo_dir/.pi/agent/skills/review-risk"
+test "$(readlink "$test_home/.claude/skills/mr-risk")" = \
+  "$stable_repo_dir/.pi/agent/skills/mr-risk"
+test "$(readlink "$test_home/.codex/skills/mr-risk")" = \
+  "$stable_repo_dir/.pi/agent/skills/mr-risk"
+test "$(readlink "$test_home/.pi/pi-personal/skills/mr-risk")" = \
+  "$stable_repo_dir/.pi/agent/skills/mr-risk"
+for profile in .claude .codex .pi/pi-personal; do
+  test ! -e "$test_home/$profile/skills/review-risk"
+  test ! -L "$test_home/$profile/skills/review-risk"
+done
 test "$(readlink "$repo_dir/.pi/pi-personal/extensions/jev-auto.ts")" = \
   "../../agent/extensions/jev-auto.ts"
 test "$(readlink "$test_home/.claude/skills/adversarial-review-stop")" = \

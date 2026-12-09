@@ -17,7 +17,7 @@ for instruction_file in .codex/AGENTS.md .pi/agent/AGENTS.md .claude/CLAUDE.md; 
     grep -F "guarded runner" "$instruction_file" >/dev/null
     grep -F 'PI_CLI_DELEGATED=1' "$instruction_file" >/dev/null
   fi
-  grep -F '`review-risk`' "$instruction_file" >/dev/null
+  grep -F '`mr-risk`' "$instruction_file" >/dev/null
   grep -F 'TypeSafe Jev' "$instruction_file" >/dev/null
   grep -F 'Atomic commits' "$instruction_file" >/dev/null
   grep -F 'Make and stage one logical change at a time.' "$instruction_file" >/dev/null
@@ -32,9 +32,13 @@ test -f .pi/agent/extensions/zz-process-budget-guard.ts
 test -L .pi/pi-personal/extensions/zz-process-budget-guard.ts
 test "$(readlink .pi/pi-personal/extensions/zz-process-budget-guard.ts)" = '../../agent/extensions/zz-process-budget-guard.ts'
 
-test -f .claude/skills/review-risk/SKILL.md
-test -f .codex/skills/review-risk/SKILL.md
-test -f .pi/pi-personal/skills/review-risk/SKILL.md
+test -f .claude/skills/mr-risk/SKILL.md
+test -f .codex/skills/mr-risk/SKILL.md
+test -f .pi/agent/skills/mr-risk/SKILL.md
+test -f .pi/pi-personal/skills/mr-risk/SKILL.md
+test ! -e .claude/skills/review-risk
+test ! -e .codex/skills/review-risk
+test ! -e .pi/pi-personal/skills/review-risk
 test ! -e .claude/skills/walle-review-risk
 test ! -e .codex/skills/walle-review-risk
 test ! -e .pi/pi-personal/skills/walle-review-risk
@@ -96,7 +100,8 @@ grep -F 'MR or PR conflicts' .pi/agent/skills/try-harder/SKILL.md >/dev/null
 grep -F 'local service or dependency is missing' .pi/agent/skills/try-harder/SKILL.md >/dev/null
 grep -F 'worktree cleanup' .pi/agent/skills/try-harder/SKILL.md >/dev/null
 
-risk_skill=.pi/agent/skills/review-risk/SKILL.md
+risk_skill=.pi/agent/skills/mr-risk/SKILL.md
+grep -Fx 'name: mr-risk' "$risk_skill" >/dev/null
 grep -F 'complete current open-MR pool with pagination' "$risk_skill" >/dev/null
 grep -F 'It never fills a result slot by itself.' "$risk_skill" >/dev/null
 grep -F 'Never force the quota.' "$risk_skill" >/dev/null
@@ -109,13 +114,14 @@ grep -F 'TypeSafe Jev classification' "$risk_skill" >/dev/null
 grep -F 'Apply the deterministic policy before calling Jev.' "$risk_skill" >/dev/null
 grep -F 'Skip Jev when an always-human path already makes the result high.' "$risk_skill" >/dev/null
 grep -F 'Review-risk policy v6' "$risk_skill" >/dev/null
-grep -F 'POLICY_VERSION = "Review-risk policy v6"' .pi/agent/skills/review-risk/scripts/typesafe_risk.py >/dev/null
-! grep -i -E 'wall.?e|walle' "$risk_skill" .pi/agent/skills/review-risk/scripts/*.py >/dev/null
+grep -F 'POLICY_VERSION = "Review-risk policy v6"' .pi/agent/skills/mr-risk/scripts/typesafe_risk.py >/dev/null
+! grep -i -E 'wall.?e|walle' "$risk_skill" .pi/agent/skills/mr-risk/scripts/*.py >/dev/null
 
 grep -F 'TypeSafe Jev result' .pi/agent/skills/review-mr/SKILL.md >/dev/null
 grep -F 'TypeSafe Jev result' .claude/skills/review-mr/SKILL.md >/dev/null
-grep -F '`review-risk` for every exact MR head' .agent-customizations/walle-review/SKILL.md >/dev/null
-grep -F 'pi.registerCommand("review-risk"' .pi/agent/extensions/mr-commands/index.ts >/dev/null
+grep -F '`mr-risk` for every exact MR head' .agent-customizations/walle-review/SKILL.md >/dev/null
+grep -F 'pi.registerCommand("mr-risk"' .pi/agent/extensions/mr-commands/index.ts >/dev/null
+! grep -F 'pi.registerCommand("review-risk"' .pi/agent/extensions/mr-commands/index.ts >/dev/null
 ! grep -F 'pi.registerCommand("walle-review-risk"' .pi/agent/extensions/mr-commands/index.ts >/dev/null
 
 printf 'Automatic skill routing checks passed.\n'

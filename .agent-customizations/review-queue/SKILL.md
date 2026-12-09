@@ -12,7 +12,7 @@ This is a file-backed tracker for **open MRs that explicitly request Daiego as a
 
 ## Safety
 
-Refreshes use read-only GitLab API calls. Never approve, comment, resolve a thread, push, or edit an MR from this skill. An MR shown in the file is not an approval recommendation. Approval still requires Daiego to explicitly ask for that specific MR, and a code review follows `review-mr` and `review-risk` against the current head.
+Refreshes use read-only GitLab API calls. Never approve, comment, resolve a thread, push, or edit an MR from this skill. An MR shown in the file is not an approval recommendation. Approval still requires Daiego to explicitly ask for that specific MR, and a code review follows `review-mr` and `mr-risk` against the current head.
 
 Keep review summaries, report files, and comment bodies out of the shared brain. Store only the MR title, author, status, action, CI, conflicts, head, timestamp, and link. Do not copy customer details or message bodies into it.
 
@@ -49,4 +49,4 @@ python3 -I ~/.agent-customizations/review-queue/scripts/launchd.py uninstall
 
 Install the job **only from the primary dotfiles checkout after this skill has been merged there**, so the launchd script path is durable. The script never sends Slack messages or email. If no schedule is installed, reminders happen when Daiego invokes this skill; do not imply background monitoring is running.
 
-For a full review, use `review-mr` on the selected MR. Its local report lives at `~/Code/.claude/code-reviews/MR-<iid>-review.md`. Run `review-risk` as required by that skill; the queue itself is not a substitute for the review or the risk assessment.
+For a full review, use `review-mr` on the selected MR. Its local report lives at `~/Code/.claude/code-reviews/MR-<iid>-review.md`. Run `mr-risk` as required by that skill; the queue itself is not a substitute for the review or the risk assessment.

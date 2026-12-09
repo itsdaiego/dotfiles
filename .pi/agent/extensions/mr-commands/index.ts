@@ -118,8 +118,8 @@ function truncate(text: string, maxChars: number): string {
 }
 
 export default function (pi: ExtensionAPI) {
-	pi.registerCommand("review-risk", {
-		description: "Classify Butler GitLab MRs with the review-risk skill; infers recent MRs when omitted",
+	pi.registerCommand("mr-risk", {
+		description: "Classify Butler GitLab MRs with the mr-risk skill; infers recent MRs when omitted",
 		handler: async (args, ctx) => {
 		if (!ctx.isIdle()) {
 			ctx.ui.notify("Wait for the current response before running a risk report.", "warning");
@@ -133,7 +133,7 @@ export default function (pi: ExtensionAPI) {
 		try {
 			const mrs = await Promise.all(iids.map(getMergeRequest));
 			pi.sendUserMessage(
-				`Run the review-risk skill for these Butler MRs at their current exact heads: ${mrs.map((mr) => `!${mr.iid} (${mr.title})`).join(", ")}. Follow its deterministic-first flow, use Jev only when the risk is not already unavoidably high, and report the final risk, Jev result or skip reason, blast radius, exact SHA, and review attention. Do not post to Slack or GitLab, change labels, approve, or publish anything.`,
+				`Run the mr-risk skill for these Butler MRs at their current exact heads: ${mrs.map((mr) => `!${mr.iid} (${mr.title})`).join(", ")}. Follow its deterministic-first flow, use Jev only when the risk is not already unavoidably high, and report the final risk, Jev result or skip reason, blast radius, exact SHA, and review attention. Do not post to Slack or GitLab, change labels, approve, or publish anything.`,
 			);
 		} catch (error) {
 			ctx.ui.notify(`Could not classify the MR: ${commandError(error)}`, "error");
