@@ -108,6 +108,9 @@ grep -F 'scripts/typesafe_risk.py' "$risk_skill" >/dev/null
 grep -F 'TypeSafe Jev classification' "$risk_skill" >/dev/null
 grep -F 'Apply the deterministic policy before calling Jev.' "$risk_skill" >/dev/null
 grep -F 'Skip Jev when an always-human path already makes the result high.' "$risk_skill" >/dev/null
+grep -F 'Review-risk policy v6' "$risk_skill" >/dev/null
+grep -F 'POLICY_VERSION = "Review-risk policy v6"' .pi/agent/skills/review-risk/scripts/typesafe_risk.py >/dev/null
+! grep -i -E 'wall.?e|walle' "$risk_skill" .pi/agent/skills/review-risk/scripts/*.py >/dev/null
 
 grep -F 'TypeSafe Jev result' .pi/agent/skills/review-mr/SKILL.md >/dev/null
 grep -F 'TypeSafe Jev result' .claude/skills/review-mr/SKILL.md >/dev/null

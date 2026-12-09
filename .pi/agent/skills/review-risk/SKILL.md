@@ -5,11 +5,11 @@ description: Assess or find Butler merge requests and working trees with the age
 
 # Review risk
 
-Use this skill for every Butler merge-request review, risk search, audit, or triage, including when another review skill is used. It assesses the exact change that Wall-E would review. It may use read-only GitLab and Git calls to discover and inspect MRs. It does not change labels, create a sandbox, publish comments, approve MRs, or mutate remote state.
+Use this skill for every Butler merge-request review, risk search, audit, or triage, including when another review skill is used. It assesses the exact change under review. It may use read-only GitLab and Git calls to discover and inspect MRs. It does not change labels, create a sandbox, publish comments, approve MRs, or mutate remote state.
 
 ## Policy boundary
 
-This policy belongs to Wall-E. It must not be read from, copied into, or shipped with a Butler repository. Do not look for `.gitlab/risk-tiers.toml`, `tools.risk_tier`, GitLab labels, or another repository file to decide the risk.
+This skill owns the review policy. Keep it outside the Butler repository. Do not look for `.gitlab/risk-tiers.toml`, `tools.risk_tier`, GitLab labels, or another repository file to decide the risk.
 
 Use the policy below with the MR context. State the specific evidence that caused the result. If the context is incomplete, report the uncertainty instead of inventing a deterministic result.
 
@@ -25,7 +25,7 @@ When the user asks for a number of MRs at a risk level or within a scope, treat 
 
 1. Enumerate the complete current open-MR pool with pagination. Apply any explicit author, reviewer, draft, target, team, or product filter. Prefer ready MRs when the user does not mention drafts. Include a draft only when the ready pool cannot satisfy the request, and label it as a draft.
 2. Shortlist candidates from titles and changed-path summaries. Then inspect each candidate's exact head and target, complete diff, tests, pipeline, discussions, conflicts, and blast radius before classifying it.
-3. Apply every policy adjustment, including always-human paths, semantic size, feature flags, and graph reach. Existing Wall-E or human risk comments are evidence to check against the current policy and head. They do not override this assessment.
+3. Apply every policy adjustment, including always-human paths, semantic size, feature flags, and graph reach. Existing risk comments are evidence to check against the current policy and head. They do not override this assessment.
 4. Reject a candidate that misses the requested risk or scope, record the concrete reason, and continue searching. Never lower a result, ignore an always-human path, omit generated-source behavior, or substitute review attention for risk to meet the requested count.
 5. Never force the quota. If fewer verified matches exist, report the verified count and the closest rejected candidates with their actual classifications.
 
@@ -39,7 +39,7 @@ Interpret scope qualifiers from authored changes, not repository language or fil
 
 For a discovery response, add a short search audit after the result table: how many open MRs were scanned, how many candidates received complete assessments, and the specific near-misses rejected for risk or scope. This audit must make it possible to tell that every selected MR was classified at its reported current head.
 
-## Wall-E policy
+## Review-risk policy
 
 The change sets the risk, not the author. Assess risk from the highest applicable impact. Each level says how many people should approve the MR:
 
@@ -195,11 +195,11 @@ If TypeSafe is unavailable, reports an authentication error, or returns an inval
 
 After the risk assessment, give the user a review-attention label and one short reason. This label is a review queue aid, not a GitLab label or an approval verdict.
 
-The attention label and the risk tier never block approval on their own. Only a confirmed high-severity issue does, as the review-mr Approval rule says.
+The attention label and risk tier do not block approval on their own. Only a confirmed high-severity issue blocks approval. Examples include broken behavior or data, a security or tenant-isolation hole, a gate leak, an unsafe migration or rollout, failed CI, or conflicts.
 
-- **Needs review (two people):** Wall-E finds high risk, cannot inspect the exact head, a required check failed, or the review found a confirmed critical issue.
-- **Should review (one person):** Wall-E finds medium risk, or the review found a credible non-critical concern, shared behavior change, or meaningful coverage gap.
-- **Don't need review (no person once CI and the automated review are green):** Wall-E reports low risk, CI and merge state are not concerning, and the review found no confirmed issue. Do not assign this label from a low policy tier alone.
+- **Needs review (two people):** The assessment finds high risk, cannot inspect the exact head, a required check failed, or the review found a confirmed critical issue.
+- **Should review (one person):** The assessment finds medium risk, or the review found a credible non-critical concern, shared behavior change, or meaningful coverage gap.
+- **Don't need review (no person once CI and the automated review are green):** The assessment finds low risk, CI and merge state are not concerning, and the review found no confirmed issue. Do not assign this label from a low policy tier alone.
 
 The reviewer may raise attention based on evidence from the review. An unknown or incomplete result is always **Needs review**. An agent's approval never fills a slot that needs a person.
 
@@ -215,7 +215,7 @@ For a discovery request, report only MRs that completed the full assessment. Fol
 
 Then state:
 
-- The policy version: `Wall-E agent policy v6`.
+- The policy version: `Review-risk policy v6`.
 - The changed areas and the diff evidence that raised or lowered the result: always-human paths, raw and semantic size when they differ, feature flag, blast radius, and compatibility evidence for a contract or iteration change.
 - The blast radius: the reach and its reason, any other high- or medium-reach nodes, and whether the graph was partial, stale, or missing. Do not use the words hub, shared, or leaf in the report.
 - The exact head SHA that was assessed, the target branch, and the merge base, or the working-tree scope.
