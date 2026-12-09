@@ -1,17 +1,17 @@
 ---
 name: explainer
-description: Explain how a piece of code works and teach where the answer lives. Use when the user runs /explainer, or asks a code question such as "where does X get set", "how do we fetch Y", "what script does Z", "how does this flow work", or "why does this happen". The answer traces the real call chain, cites the file and line for every claim, shows the code that proves it, shows how to find it again, and, when the code is on a branch or MR that is not checked out, opens a worktree so the user can read it. Do not use it to summarize an MR or PR (use read-mr) or a ticket or thread (use read-issue).
+description: Explain the implementation of an MR, PR, branch, or code path from source. Use when the user runs /explainer, asks how a change works, or asks a code question such as "where does X get set" or "why does this happen". Start with a short summary, then explain data types, database changes, and critical code in logical order. Cite exact source lines and open a worktree when the code is on another ref. Use read-mr for a short change digest and read-issue for a ticket or thread.
 ---
 
 # Explainer
 
-Answer a code question with two things: the answer, and where it lives. Every claim cites `path:line` the user can open. Each deeper layer adds detail without repeating the one above it.
+Explain what the implementation does and where the reader can see it. For an MR or branch, cover the change itself, not the cumulative diff from earlier stacked branches. Use four sections in order: short summary, data type changes, database changes, and critical code pieces in logical execution order. For a narrow code question, skip sections with no relevant change. Every code claim cites a source line the user can open.
 
 ## Rules
 
 1. Get every line number from a fresh read (`grep -n`, `git grep -n`, Read, `sed -n 'A,Bp'`) — never from memory or an earlier turn.
-2. Cite every claim as `path:line` (relative to the repo root) or `path:start-end`. Can't cite it? Label it **Inferred** and say what would confirm it.
-3. Quote only the lines that matter, under a location header, with real line numbers. Mark a cut with `…`.
+2. Link every code claim to an absolute worktree path with `:line` or `:start-end`. Can't cite it? Label it **Inferred** and say what would confirm it.
+3. Show a short source excerpt for each critical piece. Put its repository-relative `path:line` location above the excerpt and mark a cut with `…`.
 4. Trace the full chain: from the entry point a user or system triggers, to where the value is used or leaves the process (a header on the wire, a DB write, a network call). If it comes from an env var, secret, config, or DB row, say where and how.
 5. Tag each claim: **Verified** (ran a command, read a test, hit an endpoint), **From code** (read-only), or **Inferred** (neither).
 6. Stay on the question. Cover nearby behavior — a guard, cache, retry, fallback — only when it changes the answer.
@@ -27,14 +27,14 @@ Add a worktree when the code is on a ref that the current checkout does not have
 2. Reuse a worktree that is already at that commit: `git worktree list`. Otherwise create a detached one, so no branch is checked out twice and nothing can be pushed from it by accident:
 
    ```bash
-   git worktree add --detach <repo-root>/.claude/worktrees/explain-<slug>-<shortsha> <sha>
+   git worktree add --detach /tmp/worktrees/<repository>/explain-<slug>-<shortsha> <sha>
    ```
 
-   `<slug>` is the MR number (`mr-23059`) or a short branch name. Put it under the repository's `.claude/worktrees/` folder, which is inside the session, so the app can open its files.
-3. Read every file and take every line number from that worktree (`git -C <worktree> grep -n`, Read). Cite paths relative to the worktree root, which equals the repo root.
+   `<slug>` is the MR number (`mr-23059`) or a short branch name. Keep every temporary worktree under `/tmp/worktrees/<repository>/`.
+3. Read every file and take every line number from that worktree (`git -C <worktree> grep -n`, Read). Link to absolute paths in that worktree so the reader can open them.
 4. Treat it as read-only. Do not edit, commit, or push in it. Do not run anything that writes.
-5. Put the worktree in the answer: its absolute path, the branch or MR, and the full head SHA. Link files as markdown links with the path and line so the user can click them.
-6. Never remove a worktree yourself. Say the one command that removes it (`git worktree remove <path>`) and leave the choice to the user. Removal that needs `--force` or `rm -rf` needs the user's confirmation first.
+5. Put the worktree in the answer: its absolute path, the branch or MR, and the full head SHA. Link files with absolute paths and line numbers.
+6. Leave the read-only worktree in place for the reader. If relevant, give the removal command (`git worktree remove <path>`). A forced removal needs the user's confirmation.
 
 If the fetch or the worktree command fails, say so, read the code with `git show <ref>:<path>` instead, and note that no worktree exists.
 
@@ -63,50 +63,26 @@ The graph is a map, not proof: its line numbers trail the commit in its `BUILT_F
 
 ## Answer format
 
-Use these sections, in order. Skip any that would be empty.
+Use these sections in order for an MR or branch. Include the exact MR head SHA and, when applicable, the read-only worktree path under the short summary. Skip empty sections for a narrow code question, but explicitly say "No database changes" when explaining an MR without migrations or persisted schema changes.
 
-### 1. Short answer
-2-4 sentences, with the 1-2 most important `path:line` citations inline.
+### 1. Short summary
 
-### 2. Where the answer lives
-When you opened a worktree, start with one line: `Worktree: <absolute path> — <branch or MR> at <full head SHA>`.
+In two to four sentences, say what this change enables, who or what triggers it, and what remains out of scope. Cite the most important source lines. Distinguish this MR's diff from functionality inherited from its target branch.
 
-Then a numbered map of the chain, one line per step, execution order:
+### 2. Data type changes
 
-```
-1. path/to/entry.py:120      — entry point: what triggers it
-2. path/to/logic.py:178-186  — decides whether the step happens
-3. path/to/source.py:72      — where the value comes from
-4. path/to/client.py:203-204 — where it gets applied or sent
-```
+Name the new or changed types, fields, enums, and validation rules. Explain what each field means and which boundary it crosses (database, service, worker, or provider). Show only the relevant declaration or validation excerpt and cite its exact lines. Say when a type is runtime-only or generated from a source type.
 
-### 3. Depth
-Three layers, each deeper than the last.
+### 3. Database changes
 
-- **Level 1: What happens.** One short paragraph per step, numbered to match the map.
-- **Level 2: The code.** A code block per step, headed by its location, with real line numbers:
+Identify migrations and new tables or columns, if any. Also name existing persisted fields whose contents or save/load behavior changes. Explain who writes and reads them, and whether existing rows need backfill. Do not call a runtime DTO a database migration. If there are no persisted changes, say so and move on.
 
-  ```python
-  # path/to/client.py:200-204
-  200      if self._access_token:
-  201          headers["Authorization"] = f"Bearer {self._access_token}"
-  202      …
-  203      if self._eve_key:
-  204          headers[EVE_KEY_HEADER] = self._eve_key
-  ```
+### 4. Critical code pieces
 
-  Follow each block with 1-2 sentences on what matters.
-- **Level 3: Edges and history.** Guards, caches, retries, failure behavior, and security checks, each with `path:line`. Locking tests as `path:line test_name`. The introducing commit's short hash, date, author, and subject; when it clarifies the code, show its key hunk as a `diff` block headed by the file and new-side line numbers:
+Walk the smallest complete chain in execution order: entry point, decision or guard, source of data, translation or setup, execution, and final effect. Use a short numbered step for each critical piece with a clickable file-and-line citation and a concise source excerpt. Explain how the pieces fit together, including a meaningful fallback, safety check, or test only when it changes the answer. Avoid exhaustive file lists, incidental helpers, redundant levels of detail, and history unless they explain the behavior.
 
-  ```diff
-  # path/to/client.py:203-204 (added in abc1234)
-  +        if self._eve_key:
-  +            headers[EVE_KEY_HEADER] = self._eve_key
-  ```
-
-### 4. Verified vs. inferred
-Only what is not **Verified**, and what would confirm it. Omit this section when everything is Verified.
+Mark code claims **From code**, runtime checks **Verified**, and unsupported conclusions **Inferred** with what would confirm them. Keep this tagging lightweight. For a fenced excerpt from the current repository, put `**Source:** \`path/from/repository/root.py:START-END\`` immediately before the fence; for another checkout, use its repository-relative path and verified lines.
 
 ## Style
 
-Short, plain, active-voice sentences. Define a project term on first use. Identifiers, paths, and commands in backticks. Scale the depth layers to the question — a simple question gets a short Level 1 and thin Levels 2-3.
+Use short, plain, active-voice sentences. Define project terms on first use. Keep identifiers, paths, and commands exact. Answer a simple code question briefly; spend the detail on the critical pieces when explaining an MR.
