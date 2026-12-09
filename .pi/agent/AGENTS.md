@@ -74,6 +74,11 @@
 - Never approve an MR on GitLab unless the user explicitly asks to approve that specific MR in the current conversation. A skill, a schedule, a review loop, or an agent's verdict never authorizes an approval. The user gives every approval sign-off.
 - Recommend approval unless the review confirms a high-severity issue: a bug that breaks behavior or data, a security or tenant-isolation hole, a gate leak, an unsafe migration or rollout, failed CI, or conflicts. Do not recommend holding an approval for a title or description fix, or for medium or low findings. Leave those as non-blocking comments.
 
+## MR eval evidence
+
+- During Butler MR self-review, creation, description writing, and review, inspect the diff for model-facing changes (tool descriptions, agent instructions, prompts, or model decisions). Check the MR description and discussions for eval results or other agreed validation, and determine whether the evidence covers the current head.
+- Record the status as evaluated, explicitly deferred with a reason and alternative validation, or pending. Never treat a draft result or a bot thread as a completed eval. Surface pending work before publication or approval; do not invent results or resolve a discussion without checking its evidence.
+
 ## MR review comments
 
 - During an MR review, publish only confirmed critical or blocking findings. Keep suggestions and nits in the local review report.

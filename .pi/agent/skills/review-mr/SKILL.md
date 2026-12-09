@@ -54,6 +54,10 @@ This result is private review metadata for Daiego. Do not add it to the MR descr
 - If the intent is unclear from the description and diff, **ask clarifying questions** before proceeding with the review.
 - **Check the description against the final diff.** Flag it as a non-blocking finding when it describes an abandoned plan, lists commits, routes, DTOs, files or behavior the diff does not contain, or omits a significant change the diff does contain. Also compare it to the commit messages, which usually reflect the latest approach. The description often doubles as the rollout doc, so a stale one misleads reviewers and deployers. Name the specific stale claims and state what the code actually does. A title or description fix never blocks approval: recommend approving the code and ask for the edit in a `suggestion` comment.
 
+### 2a. Check model-facing eval evidence
+
+When the diff changes tool descriptions, agent instructions, prompts, or model decisions, check the MR description, commits, and discussions for eval results on the current behavior. Identify the affected behavior and record one status: **evaluated** (results, command, and evidence), **explicitly deferred** (decision, reason, and alternative validation), or **pending** (what remains). A draft result or open bot thread is not a completed eval. Check whether later code changes invalidate earlier evidence. Report missing or stale evidence and unresolved eval threads as non-blocking suggestions unless they reveal a separately confirmed high-severity defect or failed required check. Do not resolve threads or claim that an eval passed without verifying its results.
+
 ### Approval rule
 
 This skill never approves an MR on GitLab. The verdict is a recommendation to Daiego, who gives every approval sign-off. Approve on GitLab only when Daiego explicitly asks to approve that specific MR in the current conversation.
@@ -136,6 +140,10 @@ Use this structure:
 ## Verdict
 
 <ONE OF: Approve / Approve with nits / Request changes. This is a recommendation to Daiego, not a GitLab approval. Request changes only for a high-severity issue (see Approval rule).>
+
+## Model-facing evals (when applicable)
+
+<Evaluated, explicitly deferred, or pending. Name the affected behavior, current-head evidence or alternative validation, and any unresolved discussion. Label draft results as drafts.>
 
 ## Critical Issues
 
