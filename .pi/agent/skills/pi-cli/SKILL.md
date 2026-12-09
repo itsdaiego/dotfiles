@@ -15,10 +15,11 @@ Never invoke `pi --no-session` directly for this workflow. The guarded runner bl
 
 ## Run a separate Pi process
 
-1. Use the shell tool to run `~/.pi/agent/skills/pi-cli/scripts/run-isolated-pi.sh '<task prompt>'`. This starts a guarded, non-interactive Pi CLI process. It uses the local Pi configuration and integrations, and it does not add a session to the CLI history.
-2. Put the user's request and the needed context in the prompt. State that this process is already the delegated Pi and must use integrations directly rather than invoking the `pi-cli` skill or spawning another Pi.
-3. Keep the prompt scoped to the user's request. For read requests, tell Pi to make no changes. For a requested action, restate the action clearly and follow all applicable safety and authorization rules.
-4. Read the CLI result and report it to Daiego. Preserve relevant names, links, and evidence.
+1. Use the shell tool to run `~/.pi/agent/skills/pi-cli/scripts/run-isolated-pi.sh '<task prompt>'`. This starts a guarded, non-interactive Pi CLI process. It uses the profile of the current agent by default and does not add a session to CLI history.
+2. The guarded runner inherits the current Pi process environment. In personal Pi Pocket, verify `PI_CODING_AGENT_DIR="$HOME/.pi/pi-personal"` is set before invoking it. In regular Pi or `pi-work`, use `PI_CODING_AGENT_DIR="$HOME/.pi/agent"`. Keep `PI_CODING_AGENT_SESSION_DIR="$HOME/.pi/agent/sessions"` for both profiles so both reuse the shared CLI session history. Confirm the runner receives the intended profile before relying on its integrations. Never infer the profile from the shell or active repository.
+3. Put the user's request and needed context in the prompt. State that this process is already delegated and must use integrations directly, without invoking `pi-cli` or spawning another Pi.
+4. Keep the prompt scoped to the request. For reads, require no changes. For actions, restate the action and follow all safety and authorization rules.
+5. Read the CLI result and report it to Daiego. Preserve relevant names, links, and evidence.
 
 Do not first try to access the same service through the current session's MCP tools. Do not run `pi mcp login`, change MCP configuration, or ask Daiego to reconnect when the CLI may already have valid access. If the guarded process exits with status 70, recursive delegation was blocked. Status 75 means the 100-process budget was reached. Do not retry either failure automatically. Report the exact error instead.
 
