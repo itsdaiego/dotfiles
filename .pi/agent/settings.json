@@ -1,8 +1,9 @@
 {
   "lastChangelogVersion": "1.5.2",
   "theme": "dark",
-  "defaultProvider": "jev",
-  "defaultModel": "auto",
+  "defaultProvider": "pi-claude-cli",
+  "defaultModel": "claude-opus-5-5",
+  "enabledModels": ["pi-claude-cli/*"],
   "hideThinkingBlock": true,
   "defaultThinkingLevel": "high",
   "tuiMode": "fullscreen",
