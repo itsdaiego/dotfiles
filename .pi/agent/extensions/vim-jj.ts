@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { matchesKey } from "@earendil-works/pi-tui";
+import { waitForValue } from "./lib/wait-for-value.ts";
 
 type VimMode = "insert" | "normal" | "visual" | "visual-line";
 
@@ -9,6 +10,8 @@ type VimEditor = {
 };
 
 const JJ_TIMEOUT_MS = 300;
+const EDITOR_POLL_MS = 25;
+const EDITOR_WAIT_MS = 10_000;
 
 function isVimEditor(editor: unknown): editor is VimEditor {
   return (
@@ -22,16 +25,20 @@ function isVimEditor(editor: unknown): editor is VimEditor {
 }
 
 export default function (pi: ExtensionAPI) {
-  let installTimer: ReturnType<typeof setTimeout> | undefined;
+  let cancelInstall: (() => void) | undefined;
   let stop: (() => void) | undefined;
 
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
 
-    // pi-vim registers its editor in its session_start handler. Run after that handler.
-    installTimer = setTimeout(() => {
-      installTimer = undefined;
-      const previous = ctx.ui.getEditorComponent();
+    // pi-vim registers its editor in its own session_start handler. Pi awaits each handler in
+    // turn, so an async handler between the two can delay pi-vim past any fixed timer.
+    cancelInstall?.();
+    cancelInstall = waitForValue(() => ctx.ui.getEditorComponent(), {
+      intervalMs: EDITOR_POLL_MS,
+      timeoutMs: EDITOR_WAIT_MS,
+    }, (previous) => {
+      cancelInstall = undefined;
       if (!previous) {
         ctx.ui.notify("vim-jj requires pi-vim to load first.", "warning");
         return;
@@ -97,12 +104,12 @@ export default function (pi: ExtensionAPI) {
         };
         return editor;
       });
-    }, 0);
+    });
   });
 
   pi.on("session_shutdown", () => {
-    if (installTimer) clearTimeout(installTimer);
-    installTimer = undefined;
+    cancelInstall?.();
+    cancelInstall = undefined;
     stop?.();
     stop = undefined;
   });

@@ -71,6 +71,7 @@ node --experimental-strip-types --test \
 node --experimental-strip-types --test .pi/agent/extensions/tests/jev-auto.test.ts
 node --experimental-strip-types --test .pi/agent/extensions/tests/rex-program-resume.test.ts
 node --experimental-strip-types --test .pi/agent/extensions/tests/usage.test.ts
+node --experimental-strip-types --test .pi/agent/extensions/tests/vim-jj.test.ts
 node --experimental-strip-types --test scripts/tests/atomic-commit-discipline.test.ts
 node --experimental-strip-types --test scripts/tests/pi-aws-command-guard.test.ts
 node --experimental-strip-types --test scripts/tests/pi-process-budget-guard.test.ts
