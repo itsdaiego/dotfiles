@@ -76,7 +76,8 @@
 
 ## MR eval evidence
 
-- During Butler MR self-review, creation, description writing, and review, inspect the diff for model-facing changes (tool descriptions, agent instructions, prompts, or model decisions). Check the MR description and discussions for eval results or other agreed validation, and determine whether the evidence covers the current head.
+- During Butler MR self-review, creation, fixing, description writing, and review, inspect the diff for model-facing changes (tool descriptions, agent instructions, prompts, or model decisions). Check the MR description and discussions for eval results or other agreed validation, and determine whether the evidence covers the current head.
+- Also look for eval gaps: a changed behavior that no eval exercises, or an eval row, dataset, or scorer that the change makes stale. Add or update the eval when the MR's scope allows it; otherwise report the gap as pending work. When Wall-E or Devin works on the MR, the `walle-chat` message asks it to do the same check.
 - Record the status as evaluated, explicitly deferred with a reason and alternative validation, or pending. Never treat a draft result or a bot thread as a completed eval. Surface pending work before publication or approval; do not invent results or resolve a discussion without checking its evidence.
 
 ## MR review comments

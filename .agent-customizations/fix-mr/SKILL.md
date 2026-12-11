@@ -44,6 +44,8 @@ Cover the actual review concern, its ordinary edge cases, and regressions introd
 
 Use synthetic or local data. Never use production customer data, credentials, or endpoints for verification.
 
+When the MR or a fix changes model-facing behavior (prompts, tool descriptions, agent instructions, model decisions, scorers, or Butler code under `src/document_extractor/evals/`), check its evals. Read `src/document_extractor/evals/AGENTS.md`, find the evals that cover the changed behavior, and name each gap: a changed behavior that no eval exercises, or an eval row, dataset, or scorer that the change makes stale. Add or update the eval when the fix needs it, and run the relevant slice when practical. Check that earlier eval evidence still covers the new head. Record the status as evaluated (command and result), explicitly deferred (reason and alternative validation), or pending. Never report a draft result or a unit-test pass as an eval result, and never resolve an eval thread without verified results.
+
 ## 4. Verify and review the exact result
 
 Run focused tests first, then the repository's required verification. Run code generation only when a source contract changed. Do not hide or bypass failures. Follow repository-specific blocked-command rules.
@@ -92,6 +94,7 @@ Report:
 - final head SHA and target branch;
 - fixes made;
 - tests and CI result;
+- eval status and eval gaps, when the MR changes model-facing behavior;
 - conflict, discussion, approval, and auto-merge state;
 - mr-risk result and reason;
 - exact worktree and branch;

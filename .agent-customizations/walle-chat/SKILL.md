@@ -24,6 +24,7 @@ Mention only the selected bot by its Slack user ID. Literal `@Wall-E` or `@devin
 
 1. Choose the recipient from Daiego's request. Use Wall-E by default for `/walle-chat`; choose Devin when Daiego names Devin or explicitly selects the MR handoff. If ambiguous, ask which bot before sending.
 2. Write the task in complete sentences. Neither bot shares this session's context. For an MR handoff, include the verified GitLab MR URL and project, the requested Linear ticket link or creation (if needed), and what Devin should handle on the MR, including replies and fixes. Do not invent a ticket or share secrets or customer data.
+   - When the bot will create, fix, update, or handle replies on a Butler MR, add an eval request to the message. Ask the bot to check whether the MR changes model-facing behavior: prompts, tool descriptions, agent instructions, model decisions, scorers, or code under `src/document_extractor/evals/`. If it does, the bot reads `src/document_extractor/evals/AGENTS.md`, finds the evals that cover the changed behavior, and names each gap. A gap is a changed behavior that no eval exercises, or an eval row, dataset, or scorer that the change makes stale. The bot adds or updates the eval cases or scorers that the change needs. It then reports the eval status as evaluated (command and result), explicitly deferred (reason and alternative validation), or pending (what remains). Tell the bot not to copy eval row content or model output into MR notes, because eval datasets hold client data.
 3. Prefix the message with `<@U0AF0Q79FA7>` for Wall-E or `<@U0CFWCNMY0H>` for Devin. Never mention both as a substitute for choosing.
 4. Decide whether this continues an existing conversation with that bot from this session (see "Continuing a thread" below) or starts a new one.
    - New conversation: post it as a new top-level message in `C0C0YFLFUR4` with `slack_send_message`.
@@ -44,7 +45,7 @@ If the reply points at or attaches a file, read it with `slack_read_file` rather
 
 ## Hand back the reply
 
-Give Daiego the selected bot's answer in full, without trimming it unless asked, and include the thread permalink. Mention plainly if it is still unanswered when you stop polling.
+Give Daiego the selected bot's answer in full, without trimming it unless asked, and include the thread permalink. Mention plainly if it is still unanswered when you stop polling. For an MR task, state the eval gaps and eval status that the bot reported. If the bot did not report them, say so. Do not say that an eval ran or passed unless the bot gave its command and result.
 
 ## Continuing a thread
 

@@ -23,7 +23,7 @@ Common failures this skill fixes:
 
 ## Workflow
 
-1. **Gather facts first.** Read the diff (`git diff <target>...HEAD` or the MR diff), the commits, the linked ticket, any existing description, and relevant MR discussions. Note every concrete fact: paths, routes, flags, numbers, commands run and their results, rollout constraints, open questions. For model-facing changes (tool descriptions, agent instructions, prompts, or model decisions), check whether eval results cover the current head. Separate completed results from drafts, an explicit deferral with alternative validation, and pending eval work.
+1. **Gather facts first.** Read the diff (`git diff <target>...HEAD` or the MR diff), the commits, the linked ticket, any existing description, and relevant MR discussions. Note every concrete fact: paths, routes, flags, numbers, commands run and their results, rollout constraints, open questions. For model-facing changes (tool descriptions, agent instructions, prompts, or model decisions), check whether eval results cover the current head. Separate completed results from drafts, an explicit deferral with alternative validation, and pending eval work. Also check for eval gaps: a changed behavior that no eval exercises, or an eval row, dataset, or scorer that the change makes stale. In Butler, read `src/document_extractor/evals/AGENTS.md` to find the covering evals.
 2. **Write the summary last, put it first.** After you understand the change, write 2–4 sentences that a skimmer can stop after.
 3. **Fill the template below.** Drop a section only when it truly has nothing to say. Never drop a fact to make the text shorter.
 4. **Run the self-check** at the bottom before you hand it over.
@@ -83,7 +83,9 @@ bullets. Each bullet says what it does, then names the code that does it.>
 <State whether results were evaluated on the current behavior, explicitly deferred
 with a reason and alternative validation, or still pending. Give the exact eval
 command, result and evidence link when available. Label draft results as drafts.
-Do not count unit tests as model evals or claim results that were not observed.>
+Do not count unit tests as model evals or claim results that were not observed.
+List eval gaps: evals added or updated in this MR, and any changed behavior
+that no eval covers yet.>
 
 ## Out of scope / open questions
 
@@ -122,4 +124,4 @@ Before handing the draft over, confirm each line:
 - [ ] Risky items (deploy order, rollback, lost access, data deletion) are visible in Impact and rollout, not buried in a bullet.
 - [ ] No stale "before merge" or TODO sections.
 - [ ] Testing lists exact commands and results.
-- [ ] Model-facing changes have an honest eval status, including pending work or an explicit deferral and alternative validation. Drafts are not reported as completed results.
+- [ ] Model-facing changes have an honest eval status, including pending work or an explicit deferral and alternative validation. Drafts are not reported as completed results. Eval gaps are listed as added, updated, or pending.
