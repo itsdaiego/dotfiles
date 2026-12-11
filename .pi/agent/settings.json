@@ -1,6 +1,6 @@
 {
   "lastChangelogVersion": "1.5.2",
-  "theme": "dark",
+  "theme": "macmarchy-system",
   "defaultProvider": "jev",
   "defaultModel": "auto",
   "hideThinkingBlock": true,
