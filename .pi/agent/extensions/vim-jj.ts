@@ -97,7 +97,6 @@ export default function (pi: ExtensionAPI) {
         };
         return editor;
       });
-      ctx.ui.notify("vim-jj enabled: press jj within 300 ms to enter NORMAL mode.", "info");
     }, 0);
   });
 

@@ -28,6 +28,53 @@
       "url": "https://mcp.granola.ai/mcp",
       "description": "Search and retrieve Granola meeting notes."
     },
+    "render": {
+      "url": "https://mcp.render.com/mcp",
+      "description": "Manage Render services and deployments."
+    },
+    "notion": {
+      "url": "https://mcp.notion.com/mcp",
+      "description": "Search and manage Notion workspace content."
+    },
+    "slack": {
+      "url": "https://mcp.slack.com/mcp",
+      "description": "Search and read Slack messages and channels."
+    },
+    "aida": {
+      "url": "https://app.getaida.com/mcp",
+      "description": "Read Aida customer, deal, account, activity, and meeting context."
+    },
+    "figma": {
+      "url": "https://mcp.figma.com/mcp",
+      "description": "Access Figma design files and context."
+    },
+    "playwright": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@latest"
+      ],
+      "description": "Automate browsers with Playwright."
+    },
+    "pylon": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "pylon-mcp"
+      ],
+      "env": {
+        "PYLON_API_TOKEN": "${PYLON_API_TOKEN}"
+      }
+    },
+    "gmail": {
+      "command": "gws-mcp-server",
+      "args": [
+        "--services",
+        "gmail",
+        "--read-only"
+      ],
+      "description": "Search and read Gmail messages and threads without write access."
+    },
     "github": {
       "url": "https://api.githubcopilot.com/mcp/",
       "auth": "bearer",
