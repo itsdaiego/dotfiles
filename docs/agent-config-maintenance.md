@@ -31,6 +31,8 @@ Installed Pi, Claude Code, and Codex files must point to the primary checkout at
 
 `pi-personal` has its own root at `~/.pi/pi-personal`. Put shared extensions, prompts, skills, agents, and themes under `.pi/agent/`, then add a relative symlink from `pi-personal` when it needs the resource. Keep `pi-personal` settings separate when the difference is intentional.
 
+The `pi-claude-cli` provider runs the Claude Code CLI. In `pi`, it uses the Eve work login in `~/.claude`. In `pi-personal`, the `.pi/pi-personal/extensions/claude-personal-config.ts` extension sets `PI_CLAUDE_CLI_CONFIG_DIR` to `~/.claude-personal`, so the provider uses the same login as `claude-personal`. A value that is already set in the environment takes priority.
+
 Both Codex homes and Claude Code use the shared `.agent-customizations` directory for cross-harness behavior. Add portable skills and hook scripts there when the harnesses can use the same implementation. Keep generated first-party skills and downloaded plugins out of the repository.
 
 ## Refresh Herdr integrations

@@ -74,6 +74,7 @@ node --experimental-strip-types --test .pi/agent/extensions/tests/usage.test.ts
 node --experimental-strip-types --test scripts/tests/atomic-commit-discipline.test.ts
 node --experimental-strip-types --test scripts/tests/pi-aws-command-guard.test.ts
 node --experimental-strip-types --test scripts/tests/pi-process-budget-guard.test.ts
+node --experimental-strip-types --test scripts/tests/pi-personal-claude-config.test.ts
 node --experimental-strip-types --test scripts/tests/pi-pocket-typecheck-guard.test.ts
 
 find .config/herdr/scripts .agent-customizations .codex .codex-personal .claude .pi .local/bin -type l -print | while IFS= read -r link; do
