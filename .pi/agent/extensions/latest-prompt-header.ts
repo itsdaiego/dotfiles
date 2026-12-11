@@ -60,6 +60,8 @@ export default function latestPromptHeader(pi: ExtensionAPI) {
         {
           overlay: true,
           overlayOptions: {
+            // A capturing overlay takes keyboard focus whenever another dialog closes.
+            nonCapturing: true,
             row: 0,
             col: 0,
             width: "100%",
