@@ -7,6 +7,9 @@ cd "$repo_dir"
 
 sh -n scripts/install-agent-configs.sh
 sh -n scripts/backup-worktree-state.sh
+sh -n scripts/install-whisperx.sh
+sh -n scripts/tests/test-install-whisperx.sh
+luac -p .hammerspoon/init.lua
 sh -n scripts/tests/test-backup-worktree-state.sh
 sh -n scripts/tests/test-install-agent-configs.sh
 sh -n scripts/tests/test-pi-durable.sh
@@ -44,6 +47,7 @@ python3 -m unittest discover -s .agent-customizations/review-queue/scripts -p 't
 python3 -m unittest discover -s .pi/agent/skills/mr-risk/scripts -p 'test_*.py' -v
 sh scripts/tests/test-backup-worktree-state.sh
 sh scripts/tests/test-install-agent-configs.sh
+sh scripts/tests/test-install-whisperx.sh
 sh scripts/tests/test-pi-durable.sh
 sh scripts/tests/test-pi-cli-guard.sh
 sh scripts/tests/test-pi-pocket-personal-cli-profile.sh

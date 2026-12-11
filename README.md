@@ -8,6 +8,20 @@ Configuration follows its natural home-directory path. XDG applications live und
 
 Avoid adding a second top-level directory for an application already represented under `.config/`, and avoid keeping both legacy and XDG variants of the same active configuration.
 
+## Voice dictation on macOS
+
+Press Cmd+D to start recording and press it again to stop. Hammerspoon records the microphone with `ffmpeg`. A local MLX Whisper daemon on `127.0.0.1:8765` transcribes the clip. Hammerspoon then copies the text to the clipboard and pastes it at the cursor. The text stays on the clipboard in case the paste goes to the wrong place.
+
+Install Hammerspoon and `ffmpeg` with Homebrew, then run:
+
+```sh
+./scripts/install-whisperx.sh
+```
+
+The installer links `.hammerspoon/init.lua` and `.whisperx_daemon/mlx_daemon.py` into the home directory. It backs up existing files under `~/.dotfiles-backups/`. It creates the Python environment in `~/.whisperx_daemon/mlx-venv`, installs `.whisperx_daemon/requirements.txt`, and starts the `com.daiego.whisperx-daemon` LaunchAgent. The first start downloads the `mlx-community/whisper-small-mlx` model. Give Hammerspoon Microphone and Accessibility access in System Settings. Without Accessibility access, Hammerspoon copies the text but does not paste it.
+
+The Omarchy profile uses a separate Linux setup, bound to `SUPER + D` in `.config/hypr/bindings.lua`.
+
 ## Agent setup
 
 This repository keeps the portable configuration for the company and personal Codex homes, Claude Code, and both Pi profiles in one place. It includes global instructions, settings, skills, prompts, extensions, MCP server definitions that do not contain credentials, shared agent customizations, launchers, and the Pi extension package lock.

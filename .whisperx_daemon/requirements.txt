@@ -1,0 +1,4 @@
+mlx==0.29.3
+mlx-metal==0.29.3
+mlx-whisper==0.4.3
+numpy==2.0.2
