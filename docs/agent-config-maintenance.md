@@ -17,6 +17,8 @@ The installer backs up conflicting files under `~/.dotfiles-backups/`. It does n
 
 Use `codex-company` for the `~/.codex` home and `codex-personal` for the isolated `~/.codex-personal` home. The installer shares instructions and skills but leaves their authentication separate.
 
+Use `claude` for the Eve work account in `~/.claude` and `claude-personal` for the personal account in `~/.claude-personal`. The launcher sets `CLAUDE_CONFIG_DIR`, so each home keeps its own login, sessions, plugins, and project memory. The installer links `CLAUDE.md`, `RTK.md`, `PLUGINS.md`, `settings.json`, `statusline-command.sh`, `commands`, `hooks`, and `skills` from the personal home to `~/.claude`. Change those shared files only under `.claude/`.
+
 ## Change shared configuration
 
 Create a dedicated branch and a disposable worktree under `/tmp/worktrees/dotfiles/<task>`. On macOS, Git may display this as `/private/tmp/worktrees/dotfiles/<task>`. Do not commit from `master` or from the primary checkout. Change the tracked source in the temporary worktree, run `./scripts/verify-agent-configs.sh`, then commit the reviewed files.

@@ -21,6 +21,8 @@ sh -n scripts/tests/test-herdr-agent-picker.sh
 sh -n scripts/tests/test-herdr-agent-picker-session-name.sh
 sh -n .local/bin/codex-company
 sh -n .local/bin/codex-personal
+sh -n .local/bin/claude-personal
+sh -n scripts/tests/test-claude-personal-launcher.sh
 sh -n .claude/hooks/herdr-agent-state.sh
 sh -n .codex/herdr-agent-state.sh
 
@@ -47,6 +49,7 @@ python3 -m unittest discover -s .agent-customizations/review-queue/scripts -p 't
 python3 -m unittest discover -s .pi/agent/skills/mr-risk/scripts -p 'test_*.py' -v
 sh scripts/tests/test-backup-worktree-state.sh
 sh scripts/tests/test-install-agent-configs.sh
+sh scripts/tests/test-claude-personal-launcher.sh
 sh scripts/tests/test-install-whisperx.sh
 sh scripts/tests/test-pi-durable.sh
 sh scripts/tests/test-pi-cli-guard.sh

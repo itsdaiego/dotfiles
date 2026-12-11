@@ -57,6 +57,9 @@ test "$(readlink "$test_home/.codex-personal/config.toml")" = "$stable_repo_dir/
 test "$(readlink "$test_home/.ai/README.md")" = "$stable_repo_dir/.ai/README.md"
 test "$(readlink "$test_home/.local/bin/codex-personal")" = "$stable_repo_dir/.local/bin/codex-personal"
 test "$(readlink "$test_home/.local/bin/codex-company")" = "$stable_repo_dir/.local/bin/codex-company"
+for shared_entry in CLAUDE.md RTK.md PLUGINS.md settings.json statusline-command.sh commands hooks skills; do
+  test "$(readlink "$test_home/.claude-personal/$shared_entry")" = "$test_home/.claude/$shared_entry"
+done
 for pocket_profile in .pi-pocket-work .pi-pocket-personal; do
   for extension_file in \
     _document-extractor-typecheck-guard.ts \

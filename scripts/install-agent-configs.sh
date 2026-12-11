@@ -156,9 +156,12 @@ link_target "$HOME/.pi/agent" "$HOME/.pi/pi-work"
 link_target "$HOME/.pi/pi-personal/AGENTS.md" "$HOME/.codex-personal/AGENTS.md"
 link_target "$HOME/.codex/skills" "$HOME/.codex-personal/skills"
 link_target "$HOME/.codex/rules/default.rules" "$HOME/.codex-personal/rules/default.rules"
+for shared_entry in CLAUDE.md RTK.md PLUGINS.md settings.json statusline-command.sh commands hooks skills; do
+  link_target "$HOME/.claude/$shared_entry" "$HOME/.claude-personal/$shared_entry"
+done
 
 if [ -d "$backup_root" ]; then
   printf 'Existing files were backed up under %s\n' "$backup_root"
 fi
 
-printf 'Codex company/personal, Claude Code, and Pi configuration now points at %s\n' "$repo_dir"
+printf 'Codex company/personal, Claude Code company/personal, and Pi configuration now points at %s\n' "$repo_dir"
