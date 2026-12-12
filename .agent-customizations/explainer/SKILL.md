@@ -1,6 +1,6 @@
 ---
 name: explainer
-description: Explain the implementation of an MR, PR, branch, or code path from source. Use when the user runs /explainer, asks how a change works, or asks a code question such as "where does X get set" or "why does this happen". Start with a short summary, then explain data types, database changes, and critical code in logical order. Cite exact source lines and open a worktree when the code is on another ref. Use read-mr for a short change digest and read-issue for a ticket or thread.
+description: Explain the implementation of an MR, PR, branch, or code path from source. Use when the user runs /explainer, asks how a change works, or asks a code question such as "where does X get set" or "why does this happen". Start with a short summary, then explain data types, database changes, and critical code in logical order. Cite exact source lines and open a worktree when the code is on another ref. Use read-mr for a short change digest, read-issue for a ticket or thread, and code-story for a guided tour of an existing feature or architecture.
 ---
 
 # Explainer
