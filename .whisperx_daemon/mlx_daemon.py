@@ -21,6 +21,12 @@ DEFAULT_LANGUAGE = os.environ.get("WHISPER_LANGUAGE") or None
 TRANSCRIBE_LOCK = threading.Lock()
 
 
+def release_buffer_cache():
+    # MLX keeps freed GPU buffers for reuse and never trims them. In a daemon that
+    # runs for weeks, that cache grew past 6 GB; clearing it costs about 10 ms.
+    mx.clear_cache()
+
+
 def warm_model():
     started_at = time.monotonic()
     with TRANSCRIBE_LOCK:
@@ -32,6 +38,7 @@ def warm_model():
             temperature=0.0,
             verbose=None,
         )
+        release_buffer_cache()
     elapsed = time.monotonic() - started_at
     print(f"Model warm-up completed in {elapsed:.2f}s.", flush=True)
 
@@ -106,6 +113,7 @@ class TranscribeHandler(http.server.BaseHTTPRequestHandler):
                     condition_on_previous_text=False,
                     verbose=None,
                 )
+                release_buffer_cache()
             elapsed = time.monotonic() - started_at
             print(f"Transcription completed in {elapsed:.2f}s.", flush=True)
             self._send_json(200, {"text": result["text"].strip(), "language": result["language"]})
