@@ -95,6 +95,15 @@
     },
     "braintrust": {
       "url": "https://api.braintrust.dev/mcp"
+    },
+    "devin": {
+      "url": "https://mcp.devin.ai/mcp",
+      "auth": "bearer",
+      "bearerToken": "!security find-generic-password -s devin-api-token -w",
+      "headers": {
+        "X-Org-Id": "!security find-generic-password -s devin-org-id -w"
+      },
+      "description": "Manage Devin sessions, reviews, playbooks, and knowledge, and query DeepWiki for repositories."
     }
   }
 }
