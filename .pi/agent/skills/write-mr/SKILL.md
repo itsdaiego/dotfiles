@@ -27,7 +27,7 @@ Common failures this skill fixes:
 2. **Write the summary last, put it first.** After you understand the change, write 2–4 sentences that a skimmer can stop after.
 3. **Fill the template below.** Drop a section only when it truly has nothing to say. Never drop a fact to make the text shorter.
 4. **Run the self-check** at the bottom before you hand it over.
-5. **Do not post or edit the MR without asking.** Show the draft. Update the MR (`glab mr update <iid> --description-file ...` or the GitLab MCP) only after the user confirms.
+5. **Publish the description when the user asks to write, rewrite, improve, or update an existing MR description.** This is routine, reversible metadata work; do not ask for separate permission or stop after a draft. Update it with `glab mr update <iid> --description-file ...` or the GitLab MCP, then read it back and confirm that links and evidence remain intact. If the user explicitly asks for a draft or review only, show the draft without publishing. This permission applies only to the description, not to comments, approvals, merge actions, code pushes, or rollout changes.
 
 ## Template
 
