@@ -74,7 +74,6 @@ local TRANSCRIBE_RETRY_DELAY = 4
 
 local function transcribe(attempt)
   attempt = attempt or 1
-  if attempt == 1 then showAlert("Transcribing...") end
   local request = { path = audioFile }
   if whisperLanguage then request.language = whisperLanguage end
   hs.http.doAsyncRequest(
@@ -124,7 +123,7 @@ local function stopRecording(message)
     recordingTimer:stop()
     recordingTimer = nil
   end
-  showAlert(message)
+  if message then showAlert(message) end
   if ffmpegTask and ffmpegTask:isRunning() then
     ffmpegTask:interrupt()
   end
@@ -132,7 +131,6 @@ end
 
 hs.hotkey.bind({"cmd"}, "D", function()
   if not recording then
-    showAlert("Starting recording...")
     os.remove(audioFile)
     local micDevice, micName = pickMicDevice()
     local recordingReady = false
@@ -165,7 +163,7 @@ hs.hotkey.bind({"cmd"}, "D", function()
       end
     end)
   else
-    stopRecording("Stopping...")
+    stopRecording()
   end
 end)
 
