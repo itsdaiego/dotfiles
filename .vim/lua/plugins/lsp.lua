@@ -37,7 +37,16 @@ return {
         lua_ls = { settings = { Lua = { diagnostics = { globals = { "vim" } } } } },
         pyright = {},
         rust_analyzer = {},
-        ts_ls = {},
+        ts_ls = {
+          init_options = {
+            tsserver = {
+              path = vim.fs.joinpath(
+                vim.fn.stdpath("data"),
+                "mason/packages/typescript-language-server/node_modules/typescript/lib/tsserver.js"
+              ),
+            },
+          },
+        },
         yamlls = {},
       }
 
