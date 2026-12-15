@@ -1,19 +1,44 @@
 ---
 name: review-mr
-description: Use when reviewing a GitLab merge request — fetches MR diff via glab, inspects for correctness/bugs/quality, checks codebase standards, and writes review to ~/Code/.claude/code-reviews/. NEVER posts comments to the MR without explicit user approval.
+description: Use when reviewing a GitLab merge request — fetches MR diff via glab, inspects for correctness/bugs/quality, checks codebase standards, and writes review to ~/Code/.claude/code-reviews/. When Daiego asks for the review, it acts on in-scope Intake MRs from Alvin, Shiva, or Urvas — approves clean ones and posts confirmed blocking findings with write-mr-comment. Everything else stays a local report.
 ---
 
 # Review MR
 
 Review a GitLab merge request for correctness, bugs, code quality, and adherence to codebase standards.
 
-## Safety Rule
+## Proactive mode (scope and authorization)
 
-**NEVER post comments, approvals, or reviews directly to the MR on GitLab without explicit user approval.** All review output goes to files in `~/Code/.claude/code-reviews/`.
+The skill acts on GitLab (approves or posts blocking comments) only when **all** of these hold. Otherwise it writes the local review file and reports, and nothing goes to GitLab.
+
+1. **Daiego asked for this review in the current conversation.** A direct request ("review these MRs", "review today's intake MRs") counts. A schedule, `start-reviewer`, `walle-review`, an autonomous loop, or another agent's verdict never counts.
+2. **The MR is in scope:** it is Intake work (shared in `#intake-internal`, an `INTAKE-` ticket, or intake code paths) **and** a human on this list authored it:
+   - Alvin Wang (`acwang`)
+   - Shiva (`shiva.eve`)
+   - Urvas (resolve the GitLab username with `glab api users?search=urvas` and confirm it before acting)
+   Do not review other people's MRs. When a request includes one, skip it and say so.
+3. **Daiego has not reviewed it yet.** Skip it when he already approved, commented, or left a discussion on it, and report it as already reviewed.
+4. **It is not our own or agent-created.** Never approve an MR that Daiego authored or that a bot account created (for example `devin-service-account`), even when an in-scope person posted it. Review it, post blocking findings, and report it as "ready for your approval" instead.
+
+When the four conditions hold, act on the verdict:
+
+| Verdict | GitLab action |
+| --- | --- |
+| `Approve` or `Approve with nits` | Approve the exact reviewed head (see "Approving"). Do not post the nits or suggestions. |
+| `Request changes` | Post each confirmed high-severity finding live as an inline discussion, written with the `write-mr-comment` skill. Do not approve. |
+| Review could not finish (no exact head, missing diff, unclear intent) | No GitLab action. Report what blocked it. |
 
 ## Publishing review comments
 
-When the user authorizes comments as part of an MR review, publish only verified critical or blocking findings. Keep suggestions and nits in the local review file. Post a suggestion or nit only when the user explicitly asks to publish that specific finding after seeing it.
+Publish only verified critical or blocking findings (see Approval rule). Write each one with the `write-mr-comment` skill. Keep suggestions and nits in the local review file. Post a suggestion or nit only when Daiego explicitly asks to publish that specific finding after seeing it.
+
+## Approving
+
+Approve only through proactive mode or when Daiego names that specific MR in the current conversation.
+
+1. Re-read the MR right before approving: `glab api projects/:id/merge_requests/<IID>`. Stop when `sha` differs from the head you reviewed, the pipeline failed, `has_conflicts` is true, or the MR is a draft, closed, or merged.
+2. Approve that exact head: `glab mr approve <IID> --sha <reviewed_head_sha>`.
+3. Record the approval (head SHA and time) in the review file.
 
 ## Inputs
 
@@ -60,7 +85,7 @@ When the diff changes tool descriptions, agent instructions, prompts, or model d
 
 ### Approval rule
 
-This skill never approves an MR on GitLab. The verdict is a recommendation to Daiego, who gives every approval sign-off. Approve on GitLab only when Daiego explicitly asks to approve that specific MR in the current conversation.
+The verdict drives the GitLab action only in proactive mode (see above). Outside it, the verdict is a recommendation to Daiego.
 
 Recommend approval unless the review found a confirmed **high-severity** problem. Only these block approval:
 
@@ -139,7 +164,11 @@ Use this structure:
 
 ## Verdict
 
-<ONE OF: Approve / Approve with nits / Request changes. This is a recommendation to Daiego, not a GitLab approval. Request changes only for a high-severity issue (see Approval rule).>
+<ONE OF: Approve / Approve with nits / Request changes. Request changes only for a high-severity issue (see Approval rule).>
+
+## GitLab action
+
+<Approved at <sha> / Posted N blocking discussions (links) / None, with the reason (out of scope, already reviewed, agent-created, not requested by Daiego, head changed).>
 
 ## Model-facing evals (when applicable)
 
@@ -171,13 +200,13 @@ Use this structure:
 ### 5. Present findings
 
 After writing the file, give a concise summary to the user:
-- Overall verdict
+- Overall verdict and the GitLab action taken (approved, posted comments with links, or none and why)
 - Review attention and its reason
 - Count of critical issues / suggestions / nits
 - The top 1-3 most important findings
 - Path to the full review file
 
-**Do NOT offer to post the review to GitLab.** Only do so if the user explicitly asks.
+Outside proactive mode, do not offer to post the review to GitLab. Only do so if the user explicitly asks.
 
 ## Comment Style
 
@@ -192,9 +221,15 @@ Bad:
 - `**Suggestion: datetime.now() produces naive datetime** \n\n datetime.now() without a timezone produces a naive datetime, which can cause issues downstream when compared with timezone-aware datetimes. Use datetime.now(timezone.utc) for consistency (timezone is already imported in this file).`
 - `**Critical Issue: Webhook has NO authentication** \n\n Every other webhook in the codebase has authentication: ...`
 
-## Posting Draft Comments to GitLab
+## Posting Comments to GitLab
 
-When the user asks to post comments to the MR, create **unpublished draft notes** via the GitLab API. These are only visible to the reviewer until explicitly published.
+Create each comment as a draft note via the GitLab API (pattern below). Drafts are only visible to the reviewer until published. In proactive mode, publish the blocking drafts right away:
+
+```bash
+glab api projects/:id/merge_requests/<MR_IID>/draft_notes/bulk_publish --method POST
+```
+
+When Daiego asked for drafts only, leave them unpublished.
 
 ### Critical: Creating Draft Notes Correctly
 
