@@ -368,7 +368,7 @@ return {
         providers = {
           openai = {
             endpoint = "https://api.openai.com/v1",
-            model = "gpt-4o-mini",
+            model = "gpt-4.1-mini",
             timeout = 30000,
             extra_request_body = {
               temperature = 0.75,
@@ -377,6 +377,31 @@ return {
           },
         }
       })
+      -- Branch-review snapshots are virtual gitreview:// buffers, not files on disk.
+      -- Remove them before Avante reads the selected-file list.
+      vim.api.nvim_create_autocmd("User", {
+        group = vim.api.nvim_create_augroup("AvanteGitReviewSnapshots", { clear = true }),
+        pattern = "AvanteInputSubmitted",
+        callback = function()
+          local sidebar = require("avante").get()
+          if not sidebar then
+            return
+          end
+
+          local selected_filepaths = sidebar.file_selector.selected_filepaths
+          local removed = false
+          for index = #selected_filepaths, 1, -1 do
+            if selected_filepaths[index]:find("gitreview:", 1, true) then
+              table.remove(selected_filepaths, index)
+              removed = true
+            end
+          end
+          if removed then
+            sidebar.file_selector:emit("update")
+          end
+        end,
+      })
+
       -- clear persisted chat history so every nvim session starts fresh
       require("avante.path").clear()
       vim.keymap.set({ "n", "v" }, "<leader>aa", function()
@@ -390,6 +415,8 @@ return {
       "nvim-lua/plenary.nvim",
       "MunifTanjim/nui.nvim",
       "echasnovski/mini.pick",
+      "ColinKennedy/mega.cmdparse",
+      "ColinKennedy/mega.logging",
       "nvim-telescope/telescope.nvim",
       "hrsh7th/nvim-cmp",
       "ibhagwan/fzf-lua",
@@ -413,17 +440,4 @@ return {
       },
     },
   },
-  {
-    "greggh/claude-code.nvim",
-    dependencies = {
-      "nvim-lua/plenary.nvim",
-    },
-    config = function()
-      require("claude-code").setup({
-        window = {
-          split_ratio = 0.7
-        }
-      })
-    end
-  }
 } 
