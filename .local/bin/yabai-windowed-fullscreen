@@ -1,0 +1,41 @@
+#!/bin/sh
+# Toggle a real, non-native fullscreen frame for the focused tiled window.
+# Unlike macOS native fullscreen this stays in the current Space and does not
+# alter an application's colours. Re-tile restores the normal Yabai layout.
+set -eu
+
+YABAI="/usr/local/bin/yabai"
+STATE_DIR="${TMPDIR:-/tmp}"
+STATE_FILE="$STATE_DIR/yabai-windowed-fullscreen-${UID}"
+
+window_json="$($YABAI -m query --windows --window)"
+window_id="$(printf '%s' "$window_json" | jq -r '.id')"
+is_floating="$(printf '%s' "$window_json" | jq -r '."is-floating"')"
+
+# Only restore a window this script put into presentation fullscreen.
+if [ -r "$STATE_FILE" ] && [ "$(cat "$STATE_FILE")" = "$window_id" ]; then
+  "$YABAI" -m window --toggle float
+  rm -f "$STATE_FILE"
+  exit 0
+fi
+
+# Do not take over an unrelated floating window.
+if [ "$is_floating" = "true" ]; then
+  exit 1
+fi
+
+display_json="$($YABAI -m query --displays --display)"
+display_x="$(printf '%s' "$display_json" | jq -r '.frame.x')"
+display_y="$(printf '%s' "$display_json" | jq -r '.frame.y')"
+display_w="$(printf '%s' "$display_json" | jq -r '.frame.w')"
+display_h="$(printf '%s' "$display_json" | jq -r '.frame.h')"
+
+"$YABAI" -m window --toggle float
+# Move before resize: yabai clamps `--resize abs` against the window's
+# CURRENT position, so resizing while it's still at its old (smaller,
+# tiled) spot silently shrinks the target size -- moving first means the
+# resize is clamped against the full display frame instead, so it actually
+# lands on it exactly.
+"$YABAI" -m window --move "abs:${display_x}:${display_y}"
+"$YABAI" -m window --resize "abs:${display_w}:${display_h}"
+printf '%s\n' "$window_id" > "$STATE_FILE"
