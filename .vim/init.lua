@@ -66,6 +66,8 @@ vim.opt.expandtab = true
 vim.opt.timeoutlen = 1000
 vim.opt.list = true
 vim.opt.listchars = {
+vim.opt.grepprg = "rg --vimgrep --glob='!target/**' --glob='!*.lock' --glob='!*-lock.json'"
+vim.opt.grepformat = "%f:%l:%c:%m"
   trail = " ",
   eol = "↵",
   tab = "✝ ",
@@ -129,7 +131,8 @@ end, { desc = "Previous Git change" })
 local telescope = require('telescope')
 telescope.setup({
   defaults = {
-    file_ignore_patterns = {'node_modules', 'venv', 'deps', 'dist'},
+    file_ignore_patterns = {'node_modules', 'target', 'venv', 'deps', 'dist', '%.lock$', '%-lock%.json$'},
+    -- Let ripgrep honor .gitignore instead of searching ignored build output.
     vimgrep_arguments = {
       'rg',
       '--color=never',
@@ -138,7 +141,10 @@ telescope.setup({
       '--line-number',
       '--column',
       '--smart-case',
-      '-u'
+      '--glob=!*.log',
+      '--glob=!target/**',
+      '--glob=!*.lock',
+      '--glob=!*-lock.json'
     },
     mappings = {
       i = {
