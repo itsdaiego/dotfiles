@@ -7,6 +7,7 @@
 ## Automatic skill routing
 
 - For delegated code implementation, implementation tests, long-running coding, and MR creation/fixes, use Devin `<@U0CFWCNMY0H>`. Use Wall-E `<@U0AF0Q79FA7>` for diagnosis and read-only investigation. All bot communication must stay only in private `#walle-dyego` (`C0C0YFLFUR4`). Use separate same-bot threads, link diagnosis to implementation, and verify a single active writer before handoff. The current agent/integration worker must ping Devin directly with `slack_send_message`; never ask Wall-E to launch or ping Devin. Include the current diagnosis thread links and full task context. Recipient selection does not expand task authorization.
+- When checking on Wall-E or Devin work in `#walle-dyego`, only read the thread. Never send, reply, or react, and never ping the bot to nudge it. Report back only when the bot finishes, asks for a decision, or looks stuck (no reply for about 90 minutes).
 - Treat every installed skill's `Use when` or trigger wording as an automatic routing rule. Load and use the matching skill before starting the task, without requiring a slash command or an exact skill name from the user.
 - When more than one skill applies, use the smallest useful set in order, beginning with the most specific skill. Do not use a skill when its documented exclusions apply.
 - Use `read-issue` for a concise explanation of a work discussion, ticket, incident, or support thread. Use `read-mr` when the user wants to understand an MR, PR, branch, or related change.
@@ -117,6 +118,16 @@
 - When Daiego makes a promise or receives a request in a session, add it to `~/.ai/eve/brain.md` with the `brain-update` rules. When an item is done, move it to `~/.ai/eve/log.md` with the date and evidence.
 - The `brain` skill rewrites `~/.ai/eve/brain.md` after each full sweep.
 - Never store secrets, tokens, customer data, or message bodies there. Store a one-line summary and a link.
+
+## Shared working lessons
+
+These rules match the lessons kept in Pi Pocket memory, so `pi`, `pi-work`, and `pi-personal` follow them too.
+
+- Prefer configured MCP servers for integrations. Use browser or computer-use automation only when the relevant MCP server is disconnected, unavailable, or unreachable.
+- For app reviews and automated review workflows, avoid public channels. Prefer in-app feedback or a private channel unless asked otherwise. Dedicated review or code channels are fine when we created them and only we are members.
+- Every Wall-E or Devin request must say: never post the full report as Slack messages. Reply with one short summary under 3,000 characters plus at most one uploaded file. No numbered or multipart messages. If upload fails, short summary or stop. Use a new thread for each scheduled run.
+- Keep fake servers and demo-only infrastructure temporary and outside Git. Agents can use them for local demos and tests, but must never commit, push, or include them in shipping MR diffs. Normal regression tests, mocks, and fixtures can stay.
+- Eve Intake on-call: when an Intake alert, bug, or prod report from our rotation already has someone else's open fix MR, review it with `review-mr` and `mr-risk` instead of starting a duplicate fix. Intake scope only. Never approve our own or agent-created MRs, and keep existing Linear assignees.
 
 ## Tool-specific instructions
 
