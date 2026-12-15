@@ -68,7 +68,8 @@ node --experimental-strip-types -e \
   "$pocket_extension_check/document-extractor-typecheck-guard.ts"
 node --experimental-strip-types --test \
   "$pocket_extension_check/jev-auto.test.ts" \
-  "$pocket_extension_check/jev-auto-client.test.js"
+  "$pocket_extension_check/jev-auto-client.test.js" \
+  "$pocket_extension_check/rtk-pocket.test.ts"
 node --experimental-strip-types --test .pi/agent/extensions/tests/jev-auto.test.ts
 node --experimental-strip-types --test .pi/agent/extensions/tests/omarchy-system-theme.test.ts
 node --experimental-strip-types --test .pi/agent/extensions/tests/rex-program-resume.test.ts

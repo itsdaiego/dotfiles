@@ -144,7 +144,10 @@ for pocket_profile in .pi-pocket-work .pi-pocket-personal; do
     _jev-auto-policy.ts \
     document-extractor-typecheck-guard.ts \
     jev-auto-client.js \
-    jev-auto.ts
+    jev-auto.ts \
+    pip-cmd-a.js \
+    pip-cmd-a.ts \
+    rtk-pocket.ts
   do
     copy_target \
       "$script_repo_dir/pi-durable/extensions/$extension_file" \
