@@ -91,7 +91,9 @@ vim.cmd([[command! -nargs=0 GitBlame :Gitsigns blame]])
 vim.keymap.set('i', 'jj', '<Esc>')
 vim.keymap.set('t', 'jj', '<C-\\><C-n>')
 vim.keymap.set('n', '<leader>sp', function()
-  require('gitsigns').preview_hunk()
+  if not require('git.branch_diff_quickfix').preview_hunk() then
+    require('gitsigns').preview_hunk()
+  end
 end, { desc = 'Preview Git hunk' })
 vim.keymap.set('n', '<leader>gs', function()
   require('telescope.builtin').git_status()

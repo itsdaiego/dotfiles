@@ -3,6 +3,7 @@ local M = {}
 local sign_group = "BranchDiffQuickfix"
 local reviewed_buffers = {}
 local review_hunks = {}
+local review_contexts = {}
 local snapshot_buffers = {}
 local return_state
 
@@ -90,6 +91,7 @@ local function clear_hunks()
   end
   reviewed_buffers = {}
   review_hunks = {}
+  review_contexts = {}
 end
 
 local function wipe_snapshots()
@@ -183,6 +185,7 @@ function M.show_hunks(buffer, review)
   reviewed_buffers[buffer] = true
   local hunk_starts = {}
   review_hunks[buffer] = hunk_starts
+  review_contexts[buffer] = review
 
   local command = { "git", "-C", review.git_root, "diff", "--no-ext-diff", "--no-color", "--unified=0", review.git_base }
   if review.virtual then
@@ -243,6 +246,53 @@ function M.nav_hunk(direction)
   end
   vim.api.nvim_win_set_cursor(0, { target, 0 })
   vim.cmd("normal! zz")
+  return true
+end
+
+local function hunk_at_line(review, line)
+  local command = {
+    "git", "-C", review.git_root, "diff", "--no-ext-diff", "--no-color", "--unified=3", review.git_base,
+  }
+  if review.virtual then
+    table.insert(command, review.git_target)
+  end
+  vim.list_extend(command, { "--", review.git_path })
+
+  local hunk
+  local current_hunk
+  for _, diff_line in ipairs(vim.fn.systemlist(command)) do
+    local old_start, old_count, new_start, new_count = diff_line:match("^@@ %-(%d+),?(%d*) %+(%d+),?(%d*) @@")
+    if old_start then
+      if hunk then
+        return hunk
+      end
+      current_hunk = { diff_line }
+      local start = tonumber(review.source_is_base and old_start or new_start)
+      local count = tonumber(review.source_is_base and old_count or new_count)
+      local end_line = start + math.max(count, 1) - 1
+      if line >= start and line <= end_line then
+        hunk = current_hunk
+      end
+    elseif current_hunk then
+      table.insert(current_hunk, diff_line)
+    end
+  end
+  return hunk
+end
+
+-- Returns false outside a branch-review buffer so Gitsigns handles normal files.
+function M.preview_hunk()
+  local review = review_contexts[vim.api.nvim_get_current_buf()]
+  if not review then
+    return false
+  end
+
+  local hunk = hunk_at_line(review, vim.api.nvim_win_get_cursor(0)[1])
+  if not hunk then
+    vim.notify("No hunk on this line", vim.log.levels.INFO, { title = "Git review" })
+    return true
+  end
+  vim.lsp.util.open_floating_preview(hunk, "diff", { focus = false, border = "rounded" })
   return true
 end
 
