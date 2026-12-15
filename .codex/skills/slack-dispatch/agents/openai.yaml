@@ -1,0 +1,3 @@
+interface:
+  display_name: "Slack Dispatch"
+  short_description: "Send Slack messages with verified mentions"
