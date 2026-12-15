@@ -1,0 +1,51 @@
+#!/bin/zsh
+
+set -u
+
+readonly CODEX_BIN="/opt/homebrew/bin/codex"
+readonly JQ_BIN="/opt/homebrew/bin/jq"
+readonly STATE_DIR="/Users/daiego/.local/state/to-do-backlog"
+readonly LOG_DIR="/Users/daiego/Library/Logs/to-do-backlog"
+readonly LOCK_DIR="${STATE_DIR}/refresh.lock"
+readonly LAST_MESSAGE="${STATE_DIR}/last-run.txt"
+readonly REQUIRED_SOURCES='["slack","notion","linear","gitlab"]'
+
+mkdir -p "${STATE_DIR}" "${LOG_DIR}"
+
+if ! mcp_json="$(${CODEX_BIN} mcp list --json 2>>"${LOG_DIR}/preflight.log")"; then
+  print -r -- "$(date -u +%FT%TZ) Unable to inspect Codex MCP authentication." >> "${LOG_DIR}/preflight.log"
+  exit 0
+fi
+
+missing_sources="$(print -r -- "${mcp_json}" | ${JQ_BIN} -r --argjson required "${REQUIRED_SOURCES}" '
+  [
+    $required[] as $name
+    | select(any(.[]; .name == $name and (.auth_status == "logged_in" or .auth_status == "bearer_token")) | not)
+    | $name
+  ]
+  | join(", ")
+')"
+
+if [[ -n "${missing_sources}" ]]; then
+  print -r -- "$(date -u +%FT%TZ) Waiting for MCP login: ${missing_sources}" >> "${LOG_DIR}/preflight.log"
+  exit 0
+fi
+
+if ! mkdir "${LOCK_DIR}" 2>/dev/null; then
+  if [[ -d "${LOCK_DIR}" ]] && find "${LOCK_DIR}" -prune -mmin +360 -print -quit | grep -q .; then
+    rmdir "${LOCK_DIR}" 2>/dev/null || exit 0
+    mkdir "${LOCK_DIR}" 2>/dev/null || exit 0
+  else
+    exit 0
+  fi
+fi
+trap 'rmdir "${LOCK_DIR}" 2>/dev/null || true' EXIT INT TERM
+
+${CODEX_BIN} exec \
+  --skip-git-repo-check \
+  --cd /Users/daiego \
+  --sandbox workspace-write \
+  --ask-for-approval never \
+  --ephemeral \
+  --output-last-message "${LAST_MESSAGE}" \
+  'Run $to-do-backlog. Refresh the durable backlog from every connected source. Continue the historical backfill, recheck stale open items, update the local state atomically, and report only the compact refresh summary.'
