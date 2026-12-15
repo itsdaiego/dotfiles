@@ -1,0 +1,75 @@
+#!/bin/bash
+# Keep Spaces 1-2 on display 1 and Spaces 3-4 on display 2, but only while
+# at least two displays are present. With the MacBook alone this deliberately
+# does nothing.
+set -u
+PATH="$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
+
+# display_removed/display_added can fire a beat before yabai's own display
+# list finishes updating; querying immediately can still see the old
+# topology. Let it settle first.
+sleep 0.5
+
+spaces_json="$(yabai -m query --spaces 2>/dev/null)" || exit 0
+displays_json="$(yabai -m query --displays 2>/dev/null)" || exit 0
+
+# Retain the MacBook display's 4px top padding. External displays get 0 --
+# sketchybar's external_bar reserve (set in layout.sh) already accounts for
+# the bar height there, so a nonzero top_padding here would double-reserve.
+# system_profiler's display ID is the same as yabai's display ID; when the
+# lid is closed, all connected displays are external.
+internal_display_ids="$(system_profiler SPDisplaysDataType -json 2>/dev/null | jq -r '
+  .. | objects
+  | select(has("_spdisplays_displayID"))
+  | select(
+      (.spdisplays_connection_type // "") == "spdisplays_internal"
+      or ((._name // "") | test("built-in|color lcd|retina display|liquid retina"; "i"))
+    )
+  | ._spdisplays_displayID
+')"
+
+set_top_padding() {
+  while IFS=$'\t' read -r space_id display_index; do
+    display_id="$(printf '%s' "$displays_json" | jq -r --argjson index "$display_index" '.[] | select(.index == $index) | .id')"
+    if printf '%s\n' "$internal_display_ids" | grep -Fxq "$display_id"; then
+      yabai -m config --space "$space_id" top_padding 4
+    else
+      yabai -m config --space "$space_id" top_padding 10
+    fi
+  done < <(printf '%s' "$spaces_json" | jq -r '.[] | "\(.index)\t\(.display)"')
+}
+
+if [ "$(printf '%s' "$displays_json" | jq 'length')" -lt 2 ]; then
+  set_top_padding
+  exit 0
+fi
+
+# yabai's --display command takes the display arrangement index, not its ID.
+primary_display="$(printf '%s' "$displays_json" | jq -r 'sort_by(.index) | .[0].index')"
+secondary_display="$(printf '%s' "$displays_json" | jq -r 'sort_by(.index) | .[1].index')"
+focused_space="$(printf '%s' "$spaces_json" | jq -r '.[] | select(."has-focus") | .id' | head -n 1)"
+
+move_space() {
+  local space_index="$1"
+  local target_display="$2"
+  local space_id current_display
+
+  space_id="$(printf '%s' "$spaces_json" | jq -r --argjson index "$space_index" '.[] | select(.index == $index) | .id' | head -n 1)"
+  [ -n "$space_id" ] && [ "$space_id" != "null" ] || return 0
+
+  current_display="$(yabai -m query --spaces --space "$space_id" 2>/dev/null | jq -r '.display')"
+  [ "$current_display" = "$target_display" ] || yabai -m space "$space_id" --display "$target_display"
+}
+
+move_space 1 "$primary_display"
+move_space 2 "$primary_display"
+move_space 3 "$secondary_display"
+move_space 4 "$secondary_display"
+
+# Refresh state after moving spaces so each space receives the padding of its
+# destination display.
+spaces_json="$(yabai -m query --spaces 2>/dev/null)" || exit 0
+set_top_padding
+
+# Do not steal focus while applying the layout.
+[ -n "$focused_space" ] && yabai -m space --focus "$focused_space" 2>/dev/null || true
