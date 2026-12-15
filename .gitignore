@@ -127,3 +127,6 @@
 # Shared agent brain: only the rules are shared. Work notes stay on this machine.
 .ai/*
 !.ai/README.md
+
+# Licensed font binaries for Pi Pocket themes stay on each machine.
+pi-durable/themes/*/fonts/

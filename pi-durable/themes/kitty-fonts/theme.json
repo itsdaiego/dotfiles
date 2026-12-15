@@ -1,0 +1,8 @@
+{
+    "themeApi": 1,
+    "name": "Kitty Fonts",
+    "description": "Berkeley Mono for conversations and code, with MonoLisa for navigation and menus.",
+    "author": "Daiego",
+    "version": "1.0.0",
+    "minPocket": "0.14.0"
+}

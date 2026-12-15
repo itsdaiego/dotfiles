@@ -1,0 +1,80 @@
+@import "fonts.css";
+@font-face {
+    font-family: "Local Berkeley Mono";
+    src: url("fonts/BerkeleyMonoVariable-Regular.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Local Berkeley Mono";
+    src: url("fonts/BerkeleyMonoVariable-Italic.woff2") format("woff2");
+    font-style: italic;
+    font-weight: 100 900;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Local MonoLisa";
+    src: url("fonts/MonoLisa-Regular.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Local MonoLisa";
+    src: url("fonts/MonoLisa-RegularItalic.woff2") format("woff2");
+    font-style: italic;
+    font-weight: 400;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Local MonoLisa";
+    src: url("fonts/MonoLisa-Bold.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Local MonoLisa";
+    src: url("fonts/MonoLisa-BoldItalic.woff2") format("woff2");
+    font-style: italic;
+    font-weight: 700;
+    font-display: swap;
+}
+
+:root {
+    --sans: "Local MonoLisa", ui-monospace, monospace;
+    --mono: "Local MonoLisa", "Pocket Nerd Symbols", ui-monospace, monospace;
+}
+
+:root,
+:root * {
+    letter-spacing: -0.1ch;
+}
+
+body {
+    font-weight: 300;
+}
+
+[data-part~="transcript"] {
+    font-size: max(10px, calc(var(--text-size, 15px) - 1pt));
+}
+
+[data-part~="sidebar"],
+[data-part~="drawer"],
+[data-part~="topbar"],
+[data-part~="home-menu"],
+[data-part~="sheet"],
+[data-part~="menu"],
+[data-part~="session-menu"],
+[data-part~="launcher"] {
+    --sans: "Local MonoLisa", ui-monospace, monospace;
+    --mono: "Local MonoLisa", "Pocket Nerd Symbols", ui-monospace, monospace;
+    font-family: var(--sans);
+    font-weight: 400;
+}
