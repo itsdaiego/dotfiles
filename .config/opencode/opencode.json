@@ -1,44 +1,15 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "tui": {
-    "scroll_speed": 10,
-    "scroll_acceleration": {
-      "enabled": true
-    }
-  },
-  "permission": {
-    "read": {
-      "*": "allow",
-      "*.env": "deny",
-      "*.env.*": "deny",
-      ".env.example": "allow"
-    },
-    "bash": {
-      "*": "allow"
-    }
-  },
+  "share": "disabled",
+  "instructions": [
+    "instructions/caveman-default.md"
+  ],
   "provider": {
-    "llama.cpp": {
+    "ollama": {
       "npm": "@ai-sdk/openai-compatible",
-      "name": "llama-server (local)",
+      "name": "Ollama (local)",
       "options": {
-        "baseURL": "http://127.0.0.1:8080/v1"
-      },
-      "models": {
-        "qwen3-coder-30b-a3b": {
-          "name": "Qwen3-Coder-30B-A3B (local)",
-          "limit": {
-            "context": 32768,
-            "output": 8192
-          }
-        },
-        "qwen2.5-coder-14b": {
-          "name": "Qwen2.5-Coder-14B (local)",
-          "limit": {
-            "context": 32768,
-            "output": 4096
-          }
-        }
+        "baseURL": "http://localhost:11434/v1"
       }
     }
   }
