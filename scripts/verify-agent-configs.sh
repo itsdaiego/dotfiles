@@ -54,6 +54,7 @@ sh scripts/tests/test-install-whisperx.sh
 sh scripts/tests/test-pi-durable.sh
 sh scripts/tests/test-pi-cli-guard.sh
 sh scripts/tests/test-pi-pocket-personal-cli-profile.sh
+node --test scripts/tests/pi-cli-dns-recovery.test.cjs
 sh scripts/tests/test-agent-skill-routing.sh
 sh scripts/tests/test-herdr-agent-picker.sh
 sh scripts/tests/test-herdr-agent-picker-session-name.sh

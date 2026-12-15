@@ -21,6 +21,8 @@ cat >"$stub_bin/pi" <<'EOF'
 printf '%s\n' "delegated=${PI_CLI_DELEGATED-}" >"$TEST_HOME/invocation"
 printf '%s\n' "depth=${PI_CLI_DELEGATION_DEPTH-}" >>"$TEST_HOME/invocation"
 printf '%s\n' "args=$*" >>"$TEST_HOME/invocation"
+printf '%s\n' "node_options=${NODE_OPTIONS-}" >>"$TEST_HOME/invocation"
+printf '%s\n' "dns_recovery=${PI_CLI_DNS_RECOVERY-}" >>"$TEST_HOME/invocation"
 printf '%s\n' "$$" >"$TEST_HOME/stub.pid"
 if [ "${PI_CLI_TEST_SLEEP-0}" = "1" ]; then
   while :; do sleep 1; done
@@ -84,4 +86,18 @@ if [ -f "$test_home/stub.pid" ]; then
   ! kill -0 "$(cat "$test_home/stub.pid")" 2>/dev/null
 fi
 
-printf 'Pi CLI recursion and process-budget guard checks passed.\n'
+(
+  NODE_OPTIONS=--trace-warnings PI_CLI_GLOBAL_PROCESS_COUNT_OVERRIDE=0 \
+  PI_CLI_TREE_PROCESS_COUNT_OVERRIDE=1 run_guard "dns preload"
+) >/dev/null
+grep -F 'node_options=--trace-warnings --require=' "$test_home/invocation" >/dev/null
+grep -Fx 'dns_recovery=1' "$test_home/invocation" >/dev/null
+(
+  PI_CLI_DNS_RECOVERY=0 NODE_OPTIONS=--trace-warnings \
+  PI_CLI_GLOBAL_PROCESS_COUNT_OVERRIDE=0 PI_CLI_TREE_PROCESS_COUNT_OVERRIDE=1 \
+  run_guard "dns disabled"
+) >/dev/null
+grep -Fx 'node_options=--trace-warnings' "$test_home/invocation" >/dev/null
+grep -Fx 'dns_recovery=0' "$test_home/invocation" >/dev/null
+
+printf 'Pi CLI recursion, process-budget, and DNS preload checks passed.\n'

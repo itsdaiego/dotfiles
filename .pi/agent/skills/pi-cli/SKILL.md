@@ -24,3 +24,11 @@ Never invoke `pi --no-session` directly for this workflow. The guarded runner bl
 Do not first try to access the same service through the current session's MCP tools. Do not run `pi mcp login`, change MCP configuration, or ask Daiego to reconnect when the CLI may already have valid access. If the guarded process exits with status 70, recursive delegation was blocked. Status 75 means the 100-process budget was reached. Do not retry either failure automatically. Report the exact error instead.
 
 Use the existing `pi` executable on the machine. Do not install another CLI or use an interactive `pi` session for a one-off request.
+
+## DNS recovery
+
+The runner preserves normal system DNS first. If a lookup returns `ENOTFOUND` or `EAI_AGAIN`, its Node preload can resolve only `chatgpt.com`, `openai.com`, `slack.com`, `gitlab.com`, and their subdomains through public DNS. It uses Cloudflare `1.1.1.1` and `1.0.0.1` with a bounded timeout. This sends those public hostnames to the fallback resolver; it never sends internal hostnames. TLS certificate verification remains enabled. The runner does not change system DNS, authentication, or MCP configuration.
+
+Set `PI_CLI_DNS_RECOVERY=0` to disable this fallback. Set `PI_CLI_DNS_FALLBACK_SERVERS` to a comma-separated list of approved resolver IPs to use different servers. Existing `NODE_OPTIONS` are preserved.
+
+A startup DNS failure does not prove that Slack authentication is broken. Do not ask the user to reconnect or repeatedly launch delegates. Check DNS and use the runner's recovery. Never automatically repeat a task that may already have sent a message. Read the thread and check whether the send succeeded first. Use the background tool for long-running delegates so a shell timeout does not discard their output.

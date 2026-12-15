@@ -116,7 +116,24 @@ if [ "$global_process_count" -ge "$global_process_limit" ]; then
   die "Pi-related process limit reached: $global_process_count active, limit $global_process_limit. Refusing to spawn another Pi." "$EX_RESOURCE_LIMIT"
 fi
 
+# Resolve beside this script, including when the installed script is a symlink.
+script_path=$0
+while [ -L "$script_path" ]; do
+  link=$(readlink "$script_path")
+  case "$link" in
+    /*) script_path=$link ;;
+    *) script_path=$(dirname "$script_path")/$link ;;
+  esac
+done
+script_dir=$(CDPATH= cd -- "$(dirname -- "$script_path")" && pwd)
+dns_recovery=${PI_CLI_DNS_RECOVERY:-1}
+node_options=${NODE_OPTIONS:-}
+if [ "$dns_recovery" = "1" ]; then
+  node_options="$node_options --require=\"$script_dir/dns-recovery.cjs\""
+fi
+
 next_depth=$((depth + 1))
+PI_CLI_DNS_RECOVERY=$dns_recovery NODE_OPTIONS=$node_options \
 PI_CLI_DELEGATED=1 PI_CLI_DELEGATION_DEPTH=$next_depth \
   "$pi_bin" --no-session -p "$prompt" &
 child_pid=$!
