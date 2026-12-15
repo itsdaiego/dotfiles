@@ -1,0 +1,1 @@
+../../agent/extensions/latest-prompt-header.ts
