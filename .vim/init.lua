@@ -60,16 +60,18 @@ end
 -- Basic settings
 vim.opt.number = true
 vim.opt.relativenumber = true
+-- Always reserve one diagnostic/sign slot so text never shifts as lint errors appear.
+vim.opt.signcolumn = "yes:1"
 vim.opt.tabstop = 2
 vim.opt.shiftwidth = 2
 vim.opt.expandtab = true
 vim.opt.timeoutlen = 1000
-vim.opt.list = true
-vim.opt.listchars = {
 vim.opt.grepprg = "rg --vimgrep --glob='!target/**' --glob='!*.lock' --glob='!*-lock.json'"
 vim.opt.grepformat = "%f:%l:%c:%m"
+vim.opt.list = true
+vim.opt.listchars = {
   trail = " ",
-  eol = "↵",
+  eol = "·",
   tab = "✝ ",
   tab = "  ",
 
