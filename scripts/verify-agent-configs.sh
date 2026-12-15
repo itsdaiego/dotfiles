@@ -70,6 +70,7 @@ node --experimental-strip-types --test \
   "$pocket_extension_check/jev-auto.test.ts" \
   "$pocket_extension_check/jev-auto-client.test.js"
 node --experimental-strip-types --test .pi/agent/extensions/tests/jev-auto.test.ts
+node --experimental-strip-types --test .pi/agent/extensions/tests/omarchy-system-theme.test.ts
 node --experimental-strip-types --test .pi/agent/extensions/tests/rex-program-resume.test.ts
 node --experimental-strip-types --test .pi/agent/extensions/tests/usage.test.ts
 node --experimental-strip-types --test .pi/agent/extensions/tests/vim-jj.test.ts

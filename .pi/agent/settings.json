@@ -1,6 +1,6 @@
 {
   "lastChangelogVersion": "1.5.2",
-  "theme": "dark",
+  "theme": "macmarchy-system",
   "defaultProvider": "pi-claude-cli",
   "defaultModel": "claude-opus-5-5",
   "enabledModels": ["pi-claude-cli/*"],
