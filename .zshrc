@@ -95,8 +95,20 @@ source $ZSH/oh-my-zsh.sh
  alias codecast='/Users/daiego/Documents/code-stuff/rails/workspace/codecast'
  alias dotfiles='/Users/daiego/Documents/code-stuff/dotfiles'
  # alias tmux="tmux -2"
- alias tmux="env TERM=xterm-256color tmux"
+ # alias tmux="env TERM=xterm-256color tmux"
+
  alias vim="nvim"
+
+# Keep recursive searches out of build output and generated lockfiles.
+unalias grep 2>/dev/null
+function grep {
+  command grep --exclude-dir=target --exclude='*.lock' --exclude=Cargo.lock \
+    --exclude=package-lock.json --exclude=.package-lock.json --exclude=yarn.lock \
+    --exclude=pnpm-lock.yaml "$@"
+}
+
+# Set TERM for kitty
+export TERM=xterm-256color
 
 prompt_context () { }
 
@@ -105,6 +117,7 @@ alias terraform=/usr/local/bin/terraform
 alias aws-sso="python3 /Users/daiego/.local/lib/python3.8/site-packages/awsssocredrestore/__init__.py"
 
 alias dlv=/Users/daiego/go/bin/dlv
+export PATH="$HOME/go/bin:$PATH"
 
 # Set loop to mic volume auto-adjust
 #
@@ -116,7 +129,6 @@ export NVM_DIR="$HOME/.nvm"
 
 alias credstash=~/.local/bin/credstash
 alias stripe=~/.local/bin/stripe
-alias clojure-lsp=~/.local/bin/clojure-lsp
 #. "$HOME/.cargo/env"
 # export VOLTA_HOME="$HOME/.volta"
 # export PATH="$VOLTA_HOME/bin:$PATH"
@@ -125,7 +137,6 @@ export PATH="/opt/homebrew/bin:$PATH"
 [ -f ~/.fzf.zsh ] && source ~/.fzf.zsh
 
 # export MATCH_SERVER=ubuntu@3.87.33.32
-# export IOS_SETTINGS_SECRET=adalovelace
 # export PROJECT_PATH=~/Adalo/TestApp2
 # export BACKEND_SERVICE=hplovecraft
 # export BACKEND_URL=https://backend.adalo.com
@@ -140,10 +151,79 @@ export PATH=$PATH:$ANDROID_HOME/tools/bin
 export PATH=$PATH:$ANDROID_HOME/platform-tools
 
 
-export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-11.0.17.jdk/Contents/Home
+# export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-11.jdk/Contents/Home
+export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home
 # export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk1.8.0_341.jdk/Contents/Home
 export PATH=$JAVA_HOME/bin:$PATH
+
 
 # alias cargo=/Users/daiego/.cargo/bin
 
 export LLVM_ROOT=/Users/daiego/llvm
+
+# Starship removed: Oh My Zsh's cloud theme provides the prompt without
+# spawning Starship for every command.
+
+# Auto suggestion
+source $(brew --prefix)/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+
+
+# psycopg2 issue
+# export LIBRARY_PATH=$LIBRARY_PATH:/opt/homebrew/opt/openssl/lib
+# export PATH="/opt/homebrew/opt/openssl@1.1/bin:$PATH"
+
+# pyevn
+export PATH="$HOME/.pyenv/bin:$PATH"
+eval "$(pyenv init --path)"
+# export PYENV_ROOT="$HOME/.pyenv"
+# [[ -d $PYENV_ROOT/bin ]] && export PATH="$PYENV_ROOT/bin:$PATH"
+# eval "$(pyenv init -zsh)"
+
+# Created by `pipx` on 2025-01-08 19:20:00
+export PATH="$PATH:/Users/daiego/.local/bin"
+export PATH=$PATH:/usr/local/sbin
+export PATH="/opt/homebrew/sbin:$PATH"
+
+# opencode
+export PATH=/Users/daiego/.opencode/bin:$PATH
+
+. "$HOME/.local/bin/env"
+
+# Prefer the local Herdr fork over the Homebrew release.
+export PATH="$HOME/.local/bin:$PATH"
+
+# Separate Pi account profiles; both retain access to the existing Pi chat history.
+alias pi-personal='PI_CODING_AGENT_DIR="$HOME/.pi/pi-personal" PI_CODING_AGENT_SESSION_DIR="$HOME/.pi/agent/sessions" command pi'
+alias pi-work='PI_CODING_AGENT_DIR="$HOME/.pi/pi-work" PI_CODING_AGENT_SESSION_DIR="$HOME/.pi/agent/sessions" command pi'
+
+# alias quick='uvx --from "git+ssh://git@bitbucket.org/thoughtfulautomation/ta-quick.git"'
+# alias quick-setup-ca='quick setup ca'
+# alias quick-login='aws sso login && quick login ca'
+# alias aws-login="
+#     aws sso login
+#     aws codeartifact login --tool pip --repository thoughtful-automation --domain thoughtful-automation --domain-owner 347303133723 --region us-east-1
+#     aws codeartifact login --tool twine --repository thoughtful-automation --domain thoughtful-automation --domain-owner 347303133723 --region us-east-1
+#     "
+alias aws-login='aws sso login --profile Automation-Engineer-347303133723'
+alias quick-login="(cd /Users/daiego/Documents/code-stuff/thoughtful/ta-quick && uv run quick login)"
+alias quick-login-ca="(cd /Users/daiego/Documents/code-stuff/thoughtful/ta-quick && uv run quick login ca)"
+alias quick-setup-ca="(cd /Users/daiego/Documents/code-stuff/thoughtful/ta-quick && uv run quick setup ca)"
+alias quick-setup-quick="(cd /Users/daiego/Documents/code-stuff/thoughtful/ta-quick && uv run quick setup quick)"
+export UV_INDEX_CODEARTIFACT_USERNAME="aws"
+export AWS_PROFILE="aeprod"
+export AWS_CODEARTIFACT_DOMAIN="thoughtful-automation"
+export AWS_CODEARTIFACT_DOMAIN_OWNER="347303133723"
+export AWS_REGION="us-east-1"
+export AWS_CODEARTIFACT_REPOSITORY_NAME="thoughtful-automation"
+
+
+
+# Load project-specific environment variables with direnv.
+eval "$(direnv hook zsh)"
+
+# Silence direnv status messages.
+export DIRENV_LOG_FORMAT=""
+export PATH="/usr/local/sessionmanagerplugin/bin:$PATH"
+
+# Credentials and per-machine tokens stay out of Git.
+[ -f "$HOME/.zshrc.local" ] && source "$HOME/.zshrc.local"
