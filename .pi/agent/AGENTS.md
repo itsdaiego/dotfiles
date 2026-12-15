@@ -6,6 +6,7 @@
 
 ## Automatic skill routing
 
+- For delegated code implementation, implementation tests, long-running coding, and MR creation/fixes, use Devin `<@U0CFWCNMY0H>`. Use Wall-E `<@U0AF0Q79FA7>` for diagnosis and read-only investigation. All bot communication must stay only in private `#walle-dyego` (`C0C0YFLFUR4`). Use separate same-bot threads, link diagnosis to implementation, and verify a single active writer before handoff. The current agent/integration worker must ping Devin directly with `slack_send_message`; never ask Wall-E to launch or ping Devin. Include the current diagnosis thread links and full task context. Recipient selection does not expand task authorization.
 - Treat every installed skill's `Use when` or trigger wording as an automatic routing rule. Load and use the matching skill before starting the task, without requiring a slash command or an exact skill name from the user.
 - When more than one skill applies, use the smallest useful set in order, beginning with the most specific skill. Do not use a skill when its documented exclusions apply.
 - Use `read-issue` for a concise explanation of a work discussion, ticket, incident, or support thread. Use `read-mr` when the user wants to understand an MR, PR, branch, or related change.
