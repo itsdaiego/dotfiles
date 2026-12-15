@@ -111,10 +111,10 @@ grep -F 'Prompt and Jinja template changes are prompt changes, not documentation
 grep -F 'add a short search audit after the result table' "$risk_skill" >/dev/null
 grep -F 'scripts/typesafe_risk.py' "$risk_skill" >/dev/null
 grep -F 'TypeSafe Jev classification' "$risk_skill" >/dev/null
-grep -F 'Apply the deterministic policy before calling Jev.' "$risk_skill" >/dev/null
+grep -F 'Send Jev the evidence, not your preliminary risk tier or another reviewer'"'"'s verdict.' "$risk_skill" >/dev/null
 grep -F 'Skip Jev when an always-human path already makes the result high.' "$risk_skill" >/dev/null
-grep -F 'Review-risk policy v6' "$risk_skill" >/dev/null
-grep -F 'POLICY_VERSION = "Review-risk policy v6"' .pi/agent/skills/mr-risk/scripts/typesafe_risk.py >/dev/null
+grep -F 'Review-risk policy v7' "$risk_skill" >/dev/null
+grep -F 'POLICY_VERSION = "Review-risk policy v7"' .pi/agent/skills/mr-risk/scripts/typesafe_risk.py >/dev/null
 ! grep -i -E 'wall.?e|walle' "$risk_skill" .pi/agent/skills/mr-risk/scripts/*.py >/dev/null
 
 grep -F 'TypeSafe Jev result' .pi/agent/skills/review-mr/SKILL.md >/dev/null

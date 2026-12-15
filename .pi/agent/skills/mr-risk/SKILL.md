@@ -1,6 +1,6 @@
 ---
 name: mr-risk
-description: Assess or find Butler merge requests and working trees with the agent-owned review policy, then state whether each needs, should get, or does not need more review. Use for every Butler MR review, risk search, or review-triage request.
+description: Independently classify Butler merge-request and working-tree risk from the diff, blast radius, and TypeSafe Jev evidence, then state review attention. Use for every Butler MR review, risk search, or review-triage request.
 ---
 
 # Review risk
@@ -17,15 +17,15 @@ Use the policy below with the MR context. State the specific evidence that cause
 
 For a GitLab MR, read the exact source and target revisions, changed paths, diff, test changes, current pipeline state, and existing review discussion. Use read-only GitLab or Git commands. For a working tree, inspect the committed diff and clearly say whether unstaged or untracked work is included.
 
-Pass that context to the assessment. Do not rely on a path-only classifier: paths identify likely impact, while the diff determines whether the change actually creates the risk.
+Classify risk from the diff, consequences, blast radius, and Jev's independent assessment. Keep prior risk labels, reviewer verdicts, and risk comments out of the classifier evidence. Check discussion for concrete facts separately, and verify those facts against the current head before using them. Paths identify likely impact; the diff determines whether the change creates the risk.
 
 ## Find matching MRs
 
-When the user asks for a number of MRs at a risk level or within a scope, treat the request as discovery followed by one complete assessment per selected MR. A title, changed path, existing risk comment, or prior assessment is only shortlist evidence. It never fills a result slot by itself.
+When the user asks for a number of MRs at a risk level or within a scope, treat the request as discovery followed by one complete assessment per selected MR. A title or changed path is only shortlist evidence. It never fills a result slot by itself.
 
 1. Enumerate the complete current open-MR pool with pagination. Apply any explicit author, reviewer, draft, target, team, or product filter. Prefer ready MRs when the user does not mention drafts. Include a draft only when the ready pool cannot satisfy the request, and label it as a draft.
 2. Shortlist candidates from titles and changed-path summaries. Then inspect each candidate's exact head and target, complete diff, tests, pipeline, discussions, conflicts, and blast radius before classifying it.
-3. Apply every policy adjustment, including always-human paths, semantic size, feature flags, and graph reach. Existing risk comments are evidence to check against the current policy and head. They do not override this assessment.
+3. Apply every policy adjustment, including always-human paths, semantic size, feature flags, and graph reach. Do not use existing risk ratings or reviewer conclusions to classify the change.
 4. Reject a candidate that misses the requested risk or scope, record the concrete reason, and continue searching. Never lower a result, ignore an always-human path, omit generated-source behavior, or substitute review attention for risk to meet the requested count.
 5. Never force the quota. If fewer verified matches exist, report the verified count and the closest rejected candidates with their actual classifications.
 
@@ -45,7 +45,7 @@ The change sets the risk, not the author. Assess risk from the highest applicabl
 
 - **High (two people):** platform authentication or authorization boundaries; secret storage, transmission, redaction, or access; payments; destructive data operations; database migrations; tenant isolation; public API compatibility breaks; production deployment controls; any always-human path below; or an unbounded change with no credible verification.
 - **Medium (one person):** product behavior with meaningful shared reach, shared business behavior, shared account or integration configuration behavior, background jobs or alert delivery, integration/provider handling, data selection or persistence, infrastructure changes, generated client or DTO contracts that change compatibility behavior, or a change whose tests do not cover its main failure mode. In Butler, these sensitive areas are also medium: LLM prompts and system prompts, caching, Celery tasks and schedules, and integration sync.
-- **Low (no person once CI and the automated review are green):** localized product bug fixes and behavior changes with isolated code and user reach plus focused verification; localized self-service account or integration configuration; isolated tests; documentation; copy; local tooling; internal-only features; narrowly scoped presentation-only code; mechanical refactors that preserve behavior and have adequate verification; compatibility-preserving internal contract additions; or additive changes behind a feature flag that is off by default.
+- **Low (no person when CI and the independent assessment are clear):** localized product bug fixes and behavior changes with isolated code and user reach plus focused verification; localized self-service account or integration configuration; isolated tests; documentation; copy; local tooling; internal-only features; narrowly scoped presentation-only code; mechanical refactors that preserve behavior and have adequate verification; compatibility-preserving internal contract additions; or additive changes behind a feature flag that is off by default.
 
 Then adjust the result:
 
@@ -166,15 +166,15 @@ echo "$SHA" > "$S/BUILT_FROM"
 
 ## TypeSafe Jev classification
 
-Apply the deterministic policy before calling Jev. Gather the complete exact-head evidence, apply explicit high consequences, semantic-size adjustments, feature flags, compatibility rules, and blast radius, then decide whether the unresolved judgment is mainly low versus medium.
+Gather exact-head evidence and apply explicit high consequences, semantic-size adjustments, feature flags, compatibility rules, and blast radius before calling Jev. Send Jev the evidence, not your preliminary risk tier or another reviewer's verdict. Treat its result as an independent signal for unresolved low-versus-medium judgments.
 
 Skip Jev when an always-human path already makes the result high. You may also skip it when another explicit high consequence makes the final result unavoidable. Record `TypeSafe Jev: skipped (<deterministic reason>)` so the report shows that the classifier was intentionally unnecessary.
 
 For the remaining assessments, build one JSON object with:
 
-- MR URL, title, exact source and target SHAs, target branch, and merge base, or the exact working-tree scope;
+- MR URL, exact source and target SHAs, target branch, and merge base, or the exact working-tree scope;
 - change summary, complete changed paths, and the authored semantic diff; include the complete raw diff when it fits the classifier's 64,000-token context;
-- tests changed and checks run, current pipeline and merge state, conflicts, and existing review discussion;
+- tests changed and checks run, current pipeline and merge state, and conflicts; exclude prior risk ratings, review comments, labels, and reviewer verdicts;
 - always-human paths, raw and semantic changed-line counts, feature flag and default, compatibility evidence, and blast-radius output;
 - any omitted generated output or lockfile churn, with the reason it is deterministic.
 
@@ -187,7 +187,7 @@ python3 -I ~/.pi/agent/skills/mr-risk/scripts/typesafe_risk.py \
 
 The helper reads `TYPESAFE_API_KEY` from the process. Background review runners that did not inherit the variable load it through a fresh `zsh` process from `~/.zshrc`. Never print, copy, log, or place the key in a command argument, repository file, review artifact, or prompt.
 
-Use Jev as an uncertainty detector and independent second opinion. Its probabilities help distinguish an obvious low result from a borderline low-versus-medium call. If Jev returns high after the deterministic pass did not, inspect the evidence for a missed high consequence. Jev never overrides direct diff evidence or a deterministic rule, and it cannot fill missing MR context, tests, pipeline state, discussions, or graph evidence. Explain any disagreement.
+Use Jev's probabilities to distinguish an obvious low result from a borderline low-versus-medium call. If Jev disagrees with the provisional tier, recheck the diff and blast-radius evidence before deciding. An explicit policy rule still controls when it applies, but do not dismiss Jev merely because the provisional tier differs. Jev cannot fill missing diff, test, pipeline, or graph evidence. Explain any disagreement.
 
 If TypeSafe is unavailable, reports an authentication error, or returns an invalid answer, record `TypeSafe Jev: unavailable (<reason>)` and finish from the exact evidence. Classifier failure alone does not make a complete policy assessment unknown, but it is uncertainty that must appear in the report.
 
@@ -199,7 +199,7 @@ The attention label and risk tier do not block approval on their own. Only a con
 
 - **Needs review (two people):** The assessment finds high risk, cannot inspect the exact head, a required check failed, or the review found a confirmed critical issue.
 - **Should review (one person):** The assessment finds medium risk, or the review found a credible non-critical concern, shared behavior change, or meaningful coverage gap.
-- **Don't need review (no person once CI and the automated review are green):** The assessment finds low risk, CI and merge state are not concerning, and the review found no confirmed issue. Do not assign this label from a low policy tier alone.
+- **Don't need review (no person when CI and the independent assessment are clear):** The assessment finds low risk, CI and merge state are not concerning, the complete diff was inspected, and no confirmed issue remains. Do not assign this label from a low policy tier alone.
 
 The reviewer may raise attention based on evidence from the review. An unknown or incomplete result is always **Needs review**. An agent's approval never fills a slot that needs a person.
 
@@ -215,7 +215,7 @@ For a discovery request, report only MRs that completed the full assessment. Fol
 
 Then state:
 
-- The policy version: `Review-risk policy v6`.
+- The policy version: `Review-risk policy v7`.
 - The changed areas and the diff evidence that raised or lowered the result: always-human paths, raw and semantic size when they differ, feature flag, blast radius, and compatibility evidence for a contract or iteration change.
 - The blast radius: the reach and its reason, any other high- or medium-reach nodes, and whether the graph was partial, stale, or missing. Do not use the words hub, shared, or leaf in the report.
 - The exact head SHA that was assessed, the target branch, and the merge base, or the working-tree scope.

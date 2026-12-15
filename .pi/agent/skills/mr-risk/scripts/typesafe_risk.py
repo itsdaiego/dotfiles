@@ -18,7 +18,16 @@ import urllib.request
 API_URL = "https://api.typesafe.ai/v1/systemone"
 MODEL = "jev-latest"
 TIMEOUT_SECONDS = 60
-POLICY_VERSION = "Review-risk policy v6"
+POLICY_VERSION = "Review-risk policy v7"
+EXCLUDED_RISK_FIELDS = {
+    "prior_risk_assessment",
+    "existing_risk_comments",
+    "review_discussion",
+    "review_comments",
+    "reviewer_verdict",
+    "risk_labels",
+    "labels",
+}
 
 RISK_CRITERIA = {
     "low": (
@@ -66,7 +75,7 @@ def build_payload(evidence):
         "model": MODEL,
         "state": {
             "policy_version": POLICY_VERSION,
-            "review": evidence,
+            "review": {key: value for key, value in evidence.items() if key not in EXCLUDED_RISK_FIELDS},
         },
         "questions": {
             "risk": {
