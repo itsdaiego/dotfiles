@@ -1,17 +1,22 @@
 {
-  "lastChangelogVersion": "1.4.0",
-  "defaultProvider": "jev",
-  "defaultModel": "auto",
+  "lastChangelogVersion": "1.9.0",
+  "defaultProvider": "openai-codex",
+  "defaultModel": "gpt-6-luna",
   "packages": [
     "npm:pi-mcp-adapter",
     "npm:pi-vim",
     "npm:pi-subagents@0.90.0",
     "git:github.com/dmmulroy/pi-claude-cli",
-    "npm:@injaneity/pi-computer-use"
+    "npm:pi-subagents@0.90.0"
   ],
   "extensions": [
     "/Users/daiego/.pi/agent/extensions/vim-jj.ts",
+    "-extensions/playwright-mcp/index.ts",
     "-extensions/subagent/index.ts"
   ],
-  "theme": "macmarchy-system"
+  "theme": "macmarchy-system",
+  "extensionChangelogVersions": {
+    "{\"source\":\"npm:pi-mcp-adapter\",\"scope\":\"user\"}": "3.3.0",
+    "{\"source\":\"npm:pi-subagents@0.90.0\",\"scope\":\"user\"}": "0.90.0"
+  }
 }
