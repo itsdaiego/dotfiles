@@ -6,6 +6,7 @@
 
 ## Automatic skill routing
 
+- For delegated code implementation, implementation tests, long-running coding, and MR creation/fixes, use Devin `<@U0CFWCNMY0H>`. Use Wall-E `<@U0AF0Q79FA7>` for diagnosis and read-only investigation. All bot communication must stay only in private `#walle-dyego` (`C0C0YFLFUR4`). Use separate same-bot threads, link diagnosis to implementation, and verify a single active writer before handoff. The current agent/integration worker must ping Devin directly with `slack_send_message`; never ask Wall-E to launch or ping Devin. Include the current diagnosis thread links and full task context. Recipient selection does not expand task authorization.
 - Treat every installed skill's `Use when` or trigger wording as an automatic routing rule. Load and use the matching skill before starting the task, without requiring a slash command or an exact skill name from the user.
 - When more than one skill applies, use the smallest useful set in order, beginning with the most specific skill. Do not use a skill when its documented exclusions apply.
 - Use `read-issue` for a concise explanation of a work discussion, ticket, incident, or support thread. Use `read-mr` when the user wants to understand an MR, PR, branch, or related change.
@@ -100,6 +101,14 @@
 
 ## Shared agent brain
 - `~/.ai` is the shared memory for Claude Code, Codex, and Pi. Read `~/.ai/README.md` for its rules.
+
+## Immediate decision alerts
+
+- Scoring-policy choices, operational runbook execution, corrupted-data repairs, and misconfigured-account or Jenny setup are human-input work. Notify Daiego immediately, explain the exact proposed action and trade-off, and continue safe read-only investigation. Do not execute live runbooks, data repairs, or account/configuration writes without immediate confirmation of the exact action. Apply this rule in pi, pi-work, and pi-personal.
+- For every workstream, including incidents, MR creation/fixes, project planning, and brainstorming, notify Daiego immediately when a product decision or authorization blocks progress. Do not bury the question in a later report or wait for a status request.
+- State the exact decision, the recommended option and its trade-off, what already exists, what is only proposed, and what work can continue without that decision. Use the question card for a genuine behavior/scope choice and combine currently known independent decisions in one call.
+- Keep the distinction between a human decision and ordinary technical work clear. Continue safe investigation, tests, and preparation independently. Do not label routine execution or an invented permission restriction as blocked on Daiego.
+- Record the unresolved decision with its source and owner in the relevant work note. Tell Daiego when the answer unblocks the work, then continue within the authorization granted. Never treat an answer about product behavior as permission to merge, deploy, change production, or incur charges.
 
 # Communication safeguards
 - Do not ask people for feedback, review, or re-review when we already asked and they have not replied, unless Toddynho explicitly asks. Before posting to GitLab or another channel, check the relevant session and communication history for prior unanswered requests.
