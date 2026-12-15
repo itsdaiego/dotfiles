@@ -94,6 +94,32 @@ return {
       }
       dap.adapters.go = dap.adapters.delve
 
+      -- Use Mason's CodeLLDB adapter for C, C++, and Rust.
+      local codelldb_path = vim.fn.stdpath("data") .. "/mason/bin/codelldb"
+      dap.adapters.codelldb = {
+        type = "server",
+        port = "${port}",
+        executable = {
+          command = codelldb_path,
+          args = { "--port", "${port}" },
+        },
+      }
+      local codelldb_config = {
+        {
+          type = "codelldb",
+          request = "launch",
+          name = "Launch executable",
+          program = function()
+            return vim.fn.input("Path to executable: ", vim.fn.getcwd() .. "/", "file")
+          end,
+          cwd = "${workspaceFolder}",
+          stopOnEntry = false,
+        },
+      }
+      dap.configurations.c = vim.deepcopy(codelldb_config)
+      dap.configurations.cpp = vim.deepcopy(codelldb_config)
+      dap.configurations.rust = vim.deepcopy(codelldb_config)
+
       -- Basic JavaScript/TypeScript configurations (will be extended by dap.javascript.setup)
       -- Create separate tables for each filetype to avoid duplicate entries
       local base_js_config = {

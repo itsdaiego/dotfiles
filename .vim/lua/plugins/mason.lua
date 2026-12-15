@@ -8,7 +8,8 @@ return {
     ensure_installed = {
       "js-debug-adapter",
       "delve",
-      "debugpy"
+      "debugpy",
+      "codelldb"
     },
     ui = {
       border = "rounded",
