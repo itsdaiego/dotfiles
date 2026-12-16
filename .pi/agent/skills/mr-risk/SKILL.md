@@ -195,7 +195,7 @@ If TypeSafe is unavailable, reports an authentication error, or returns an inval
 
 After the risk assessment, give the user a review-attention label and one short reason. This label is a review queue aid, not a GitLab label or an approval verdict.
 
-The attention label and risk tier do not block approval on their own. Only a confirmed high-severity issue blocks approval. Examples include broken behavior or data, a security or tenant-isolation hole, a gate leak, an unsafe migration or rollout, failed CI, or conflicts.
+The attention label and risk tier do not block approval on their own. Only a confirmed high-severity issue blocks approval. Examples include broken behavior or data, a security or tenant-isolation hole, a gate leak, an unsafe migration or rollout, or failed CI. Merge conflicts never block approval; mention them as a rebase note.
 
 - **Needs review (two people):** The assessment finds high risk, cannot inspect the exact head, a required check failed, or the review found a confirmed critical issue.
 - **Should review (one person):** The assessment finds medium risk, or the review found a credible non-critical concern, shared behavior change, or meaningful coverage gap.

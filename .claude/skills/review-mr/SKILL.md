@@ -104,13 +104,16 @@ Recommend approval unless the review found a confirmed **high-severity** problem
 - A bug that breaks behavior, loses or corrupts data, or opens a security, authorization, or tenant-isolation hole.
 - A gate leak (step 3a).
 - An unsafe migration or rollout: a broken migration chain, an irreversible destructive change, or a deploy-order trap.
-- A failed required CI check, merge conflicts, or a review that could not inspect the exact head.
+- A failed required CI check, or a review that could not inspect the exact head.
 
 These never block approval. Recommend approval, and leave them as non-blocking comments only when they are worth raising:
 
 - A title or description that needs a fix, including stale claims, a wrong commit list, or outdated eval or CI notes.
 - Findings of medium or low severity: suggestions, coverage gaps, nits, cleanups, and open bot threads about them.
 - A medium or high mr-risk tier, or a `Needs review` or `Should review` attention label, on its own.
+- Merge conflicts with the target branch. Review the logic at the exact head anyway, add a one-line rebase note, and still recommend approval when the logic holds.
+
+Daiego cares about the logic and the gaps the review finds. Spend the review there, not on merge state.
 
 Use `Recommend approve with nits` when such non-blocking items exist.
 

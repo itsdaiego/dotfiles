@@ -85,7 +85,7 @@ Write `{result_path}` as a JSON array with exactly one object, built from steps 
 - `new_critical` holds only the review's Critical Issues with status **New**, including confirmed critical adversarial findings. Start the `title` of an adversarial one with `[adversarial: <lens>]`. Write `suggested_comment` the way the review-mr Comment Style section asks: simple and direct.
 - `already_flagged_critical` holds Critical Issues with status Already flagged, Partly flagged, or Fixed.
 - `open_threads_needing_fix` comes from the review's Existing threads section.
-- "Ready" means: not a draft, pipeline success, no merge conflicts, no unresolved threads with a critical `fix` verdict, and no unmerged parent MR.
-- `can_approve` is true only when no New or still-open critical issue exists and the MR is ready. A critical issue is high severity only: a bug that breaks behavior or data, a security or tenant-isolation hole, a gate leak, or an unsafe migration or rollout. A title or description fix and any medium or low finding are never critical, so they never make `can_approve` false. Report them in `verdict_reason` instead.
+- "Ready" means: not a draft, pipeline success, no unresolved threads with a critical `fix` verdict, and no unmerged parent MR.
+- `can_approve` is true only when no New or still-open critical issue exists and the MR is ready. A critical issue is high severity only: a bug that breaks behavior or data, a security or tenant-isolation hole, a gate leak, or an unsafe migration or rollout. A title or description fix and any medium or low finding are never critical, so they never make `can_approve` false. Report them in `verdict_reason` instead. Merge conflicts never make `can_approve` false either; mention them in `verdict_reason` as a rebase note.
 
 Check that the file parses with `python3 -c "import json,sys; json.load(open(sys.argv[1]))" {result_path}` before you finish.

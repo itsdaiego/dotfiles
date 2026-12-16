@@ -73,7 +73,7 @@
 - Tell the user the review risk, the TypeSafe Jev result, skip reason, or availability error, a `Needs review`, `Should review`, or `Don't need review` label, and one short, concrete reason based on the change and available evidence. Unknown or incomplete overall results are always `Needs review`. A low result alone does not justify `Don't need review`.
 - A Wall-E policy preview is optional supplementary evidence. Its absence must not block the review-attention assessment.
 - Never approve an MR on GitLab unless the user explicitly asks to approve that specific MR in the current conversation. A skill, a schedule, a review loop, or an agent's verdict never authorizes an approval. The user gives every approval sign-off.
-- Recommend approval unless the review confirms a high-severity issue: a bug that breaks behavior or data, a security or tenant-isolation hole, a gate leak, an unsafe migration or rollout, failed CI, or conflicts. Do not recommend holding an approval for a title or description fix, or for medium or low findings. Leave those as non-blocking comments.
+- Recommend approval unless the review confirms a high-severity issue: a bug that breaks behavior or data, a security or tenant-isolation hole, a gate leak, an unsafe migration or rollout, or failed CI. Merge conflicts never hold an approval: review the logic and mention the conflict as a rebase note. Do not recommend holding an approval for a title or description fix, or for medium or low findings. Leave those as non-blocking comments.
 
 ## MR eval evidence
 

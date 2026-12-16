@@ -43,7 +43,7 @@ Only keep an MR on the watch list when Daiego is the one who owes an action on i
 
 ## Verdict rule
 
-The verdict is a recommendation to Daiego. Only a confirmed high-severity issue makes it BLOCK: a bug that breaks behavior or data, a security or tenant-isolation hole, a feature-gate leak, an unsafe migration or rollout, CI that fails because of the MR, or merge conflicts. A title or description fix, a medium or low finding, or CI that fails on tests the MR does not touch never blocks.
+The verdict is a recommendation to Daiego. Only a confirmed high-severity issue makes it BLOCK: a bug that breaks behavior or data, a security or tenant-isolation hole, a feature-gate leak, an unsafe migration or rollout, or CI that fails because of the MR. Merge conflicts never block: review the logic at the head and note the conflict for a rebase. A title or description fix, a medium or low finding, or CI that fails on tests the MR does not touch never blocks.
 
 ## State
 
