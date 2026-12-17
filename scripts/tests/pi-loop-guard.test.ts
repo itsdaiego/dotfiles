@@ -235,3 +235,29 @@ test("keeps tools on normal requests", async () => {
   const result = (await emit("before_provider_request", { payload: request })) as Record<string, unknown>
   assert.deepEqual(result.tools, [{ type: "function" }])
 })
+
+test("reminds strict providers of the tool budget so they answer before it runs out", async () => {
+  // In a live run, Qwen had its findings by call 18 but kept exploring until all 40 calls were spent.
+  const nudges = async (provider: string) => {
+    const { emit } = createPayloadHarness(provider)
+    await emit("before_agent_start", { messageType: "user", prompt: "find blunder gaps" })
+    const nudged: number[] = []
+    for (let index = 1; index <= 36; index++) {
+      const input = { path: `f${index}.ts` }
+      await emit("tool_call", { toolName: "read", input })
+      const original = [{ type: "text", text: "file body" }]
+      const result = (await emit("tool_result", { toolName: "read", input, content: original })) as
+        | { content: Array<{ type: string; text: string }> }
+        | undefined
+      if (result) {
+        assert.deepEqual(result.content[0], original[0])
+        assert.match(result.content[1].text, new RegExp(`${index} of 40 tool calls`))
+        assert.match(result.content[1].text, /answer now/)
+        nudged.push(index)
+      }
+    }
+    return nudged
+  }
+  assert.deepEqual(await nudges("qwen4-tailnet"), [15, 25, 35])
+  assert.deepEqual(await nudges("anthropic"), [])
+})

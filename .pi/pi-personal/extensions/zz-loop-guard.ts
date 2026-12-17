@@ -29,6 +29,10 @@ const DEFAULT_STRICT_PROVIDERS = ["qwen4-tailnet"]
 const DEFAULT_THINKING_BUDGET = 1024
 const WRAP_UP_THINKING_BUDGET = 256
 const THINKING_BUDGET_FIELD = "thinking_budget_tokens"
+// Small models tend to keep exploring after they already have the answer. A short reminder in
+// the tool result, which the model reads, gets them to answer before the hard budget stops them.
+const FIRST_BUDGET_REMINDER = 15
+const BUDGET_REMINDER_INTERVAL = 10
 const STATE_CHANGING_TOOLS = new Set(["edit", "write"])
 // Polling tools legitimately repeat the same arguments while they wait for background work.
 const POLLING_TOOLS = new Set(["bg_wait", "subagent", "subagent_supervisor", "contact_supervisor"])
@@ -58,6 +62,10 @@ export class LoopGuard {
   private counts = new Map<string, number>()
   private toolCalls = 0
   private blockedCalls = 0
+
+  get toolCallCount(): number {
+    return this.toolCalls
+  }
 
   reset(): void {
     this.counts.clear()
@@ -125,12 +133,14 @@ export default function registerLoopGuard(pi: ExtensionAPI, options: LoopGuardOp
   const guard = new LoopGuard()
   let stopped = false
   let wrapUpSent = false
+  let lastReminderAt = 0
 
   pi.on("before_agent_start", (event) => {
     if (event.messageType !== "user") return
     guard.reset()
     stopped = false
     wrapUpSent = false
+    lastReminderAt = 0
   })
 
   pi.on("tool_call", (event, ctx) => {
@@ -148,6 +158,21 @@ export default function registerLoopGuard(pi: ExtensionAPI, options: LoopGuardOp
     stopped = true
     ctx.ui.notify(`Loop guard stopped repeated tool calls: ${decision.reason}`, "warning")
     return { block: true, reason: `Loop guard: ${decision.reason}`, terminate: true }
+  })
+
+  pi.on("tool_result", (event, ctx) => {
+    const provider = ctx.model?.provider
+    if (provider === undefined || !strict.has(provider) || STRICT_POLICY.toolCallBudget === null) return
+    const used = guard.toolCallCount
+    const due =
+      used >= FIRST_BUDGET_REMINDER && (used - FIRST_BUDGET_REMINDER) % BUDGET_REMINDER_INTERVAL === 0
+    if (!due || used === lastReminderAt) return
+    lastReminderAt = used
+    const reminder =
+      `Loop guard: you have made ${used} of ${STRICT_POLICY.toolCallBudget} tool calls for this request. ` +
+      "If you already have enough evidence, stop calling tools and answer now. " +
+      "Only keep going if a specific fact you still need would change the answer."
+    return { content: [...event.content, { type: "text", text: reminder }] }
   })
 
   pi.on("before_provider_request", (event, ctx) => {
