@@ -4,7 +4,7 @@ import registerLoopGuard, {
   LoopGuard,
   callFingerprint,
   type LoopGuardPolicy,
-} from "../../.pi/agent/extensions/zz-loop-guard.ts"
+} from "../../.pi/pi-personal/extensions/zz-loop-guard.ts"
 
 const DEFAULT_POLICY: LoopGuardPolicy = { maxIdenticalCalls: 2, maxBlockedCalls: 3, toolCallBudget: null }
 const STRICT_POLICY: LoopGuardPolicy = { maxIdenticalCalls: 1, maxBlockedCalls: 2, toolCallBudget: 40 }
