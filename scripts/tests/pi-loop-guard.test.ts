@@ -1,0 +1,147 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import registerLoopGuard, {
+  LoopGuard,
+  callFingerprint,
+  type LoopGuardPolicy,
+} from "../../.pi/agent/extensions/zz-loop-guard.ts"
+
+const DEFAULT_POLICY: LoopGuardPolicy = { maxIdenticalCalls: 2, maxBlockedCalls: 3, toolCallBudget: null }
+const STRICT_POLICY: LoopGuardPolicy = { maxIdenticalCalls: 1, maxBlockedCalls: 2, toolCallBudget: 40 }
+const LOOPED_COMMAND = "cd /repo && sed -n '1,12p' worker-game-analysis/tests/analysis_contract.rs"
+
+test("fingerprints ignore key order and surrounding whitespace", () => {
+  assert.equal(
+    callFingerprint("read", { path: " a.ts ", limit: 5 }),
+    callFingerprint("read", { limit: 5, path: "a.ts" }),
+  )
+  assert.notEqual(callFingerprint("read", { path: "a.ts" }), callFingerprint("read", { path: "b.ts" }))
+})
+
+test("stops a replay of the 152-call identical bash loop within five calls", () => {
+  const guard = new LoopGuard()
+  const actions: string[] = []
+
+  for (let index = 0; index < 152; index++) {
+    const decision = guard.decide("bash", { command: LOOPED_COMMAND }, DEFAULT_POLICY)
+    actions.push(decision.action)
+    if (decision.action === "stop") break
+  }
+
+  assert.deepEqual(actions, ["allow", "allow", "block", "block", "stop"])
+})
+
+test("a strict policy blocks the first exact repeat", () => {
+  const guard = new LoopGuard()
+  assert.equal(guard.decide("bash", { command: "ls" }, STRICT_POLICY).action, "allow")
+  assert.equal(guard.decide("bash", { command: "ls" }, STRICT_POLICY).action, "block")
+  assert.equal(guard.decide("bash", { command: "ls" }, STRICT_POLICY).action, "stop")
+})
+
+test("different calls are never treated as a loop", () => {
+  const guard = new LoopGuard()
+  for (let index = 0; index < 100; index++) {
+    assert.equal(guard.decide("read", { path: `file-${index}.ts` }, DEFAULT_POLICY).action, "allow")
+  }
+})
+
+test("polling tools may repeat the same call while waiting", () => {
+  const guard = new LoopGuard()
+  for (let index = 0; index < 50; index++) {
+    assert.equal(guard.decide("bg_wait", { all: true }, STRICT_POLICY).action, "allow")
+  }
+})
+
+test("an edit or write lets the agent re-run earlier checks", () => {
+  const guard = new LoopGuard()
+  guard.decide("bash", { command: "make test" }, DEFAULT_POLICY)
+  guard.decide("bash", { command: "make test" }, DEFAULT_POLICY)
+  assert.equal(guard.decide("edit", { path: "a.ts", edits: [] }, DEFAULT_POLICY).action, "allow")
+  assert.equal(guard.decide("bash", { command: "make test" }, DEFAULT_POLICY).action, "allow")
+})
+
+test("a strict tool-call budget blocks, then stops, a long silent run", () => {
+  const guard = new LoopGuard()
+  for (let index = 0; index < 40; index++) {
+    assert.equal(guard.decide("read", { path: `file-${index}.ts` }, STRICT_POLICY).action, "allow")
+  }
+  const blocked = guard.decide("read", { path: "file-40.ts" }, STRICT_POLICY)
+  assert.equal(blocked.action, "block")
+  assert.match(blocked.reason ?? "", /budget/)
+  assert.equal(guard.decide("read", { path: "file-41.ts" }, STRICT_POLICY).action, "stop")
+})
+
+test("reset starts a fresh count for the next user prompt", () => {
+  const guard = new LoopGuard()
+  guard.decide("bash", { command: "ls" }, STRICT_POLICY)
+  guard.reset()
+  assert.equal(guard.decide("bash", { command: "ls" }, STRICT_POLICY).action, "allow")
+})
+
+type Handler = (event: unknown, context: unknown) => unknown
+
+function createHarness(provider = "qwen4-tailnet") {
+  const handlers = new Map<string, Handler[]>()
+  const sent: Array<{ message: { content: string }; options: unknown }> = []
+  const notices: string[] = []
+  const pi = {
+    on(name: string, handler: Handler) {
+      handlers.set(name, [...(handlers.get(name) ?? []), handler])
+    },
+    sendMessage(message: { content: string }, options: unknown) {
+      sent.push({ message, options })
+    },
+  }
+  const ctx = {
+    model: { provider, id: "model" },
+    ui: { notify: (message: string) => notices.push(message) },
+  }
+  registerLoopGuard(pi as never, { env: {} })
+  const emit = async (name: string, event: unknown) => {
+    let result: unknown
+    for (const handler of handlers.get(name) ?? []) result = await handler(event, ctx)
+    return result
+  }
+  return { emit, sent, notices }
+}
+
+const bashCall = { toolName: "bash", input: { command: LOOPED_COMMAND } }
+
+test("the extension terminates the loop and asks once for a final answer without tools", async () => {
+  const { emit, sent, notices } = createHarness()
+  await emit("before_agent_start", { messageType: "user", prompt: "find blunder gaps" })
+
+  assert.equal(await emit("tool_call", bashCall), undefined)
+  const blocked = (await emit("tool_call", bashCall)) as { block: boolean; terminate?: boolean }
+  assert.equal(blocked.block, true)
+  assert.equal(blocked.terminate, undefined)
+  const stopped = (await emit("tool_call", bashCall)) as { block: boolean; terminate?: boolean }
+  assert.deepEqual([stopped.block, stopped.terminate], [true, true])
+  assert.equal(notices.length, 1)
+
+  await emit("agent_settled", {})
+  await emit("agent_settled", {})
+  assert.equal(sent.length, 1)
+  assert.match(sent[0].message.content, /without calling tools/)
+  assert.deepEqual(sent[0].options, { triggerTurn: true })
+
+  await emit("before_agent_start", { messageType: "custom" })
+  const wrapUpCall = (await emit("tool_call", { toolName: "read", input: { path: "new.ts" } })) as {
+    terminate?: boolean
+  }
+  assert.equal(wrapUpCall.terminate, true)
+
+  await emit("before_agent_start", { messageType: "user", prompt: "next question" })
+  assert.equal(await emit("tool_call", bashCall), undefined)
+})
+
+test("other providers get the default policy with no tool-call budget", async () => {
+  const { emit } = createHarness("anthropic")
+  await emit("before_agent_start", { messageType: "user", prompt: "big task" })
+  for (let index = 0; index < 200; index++) {
+    assert.equal(await emit("tool_call", { toolName: "read", input: { path: `f${index}` } }), undefined)
+  }
+  assert.equal(await emit("tool_call", bashCall), undefined)
+  assert.equal(await emit("tool_call", bashCall), undefined)
+  assert.equal(((await emit("tool_call", bashCall)) as { block: boolean }).block, true)
+})

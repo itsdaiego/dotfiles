@@ -1,0 +1,139 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
+
+// Some models (notably small, heavily quantized local ones) can repeat the same tool call
+// for hundreds of turns. Compaction then hides the earlier attempts from the model, so it
+// keeps "rediscovering" the call. This guard keeps its own per-prompt history outside the
+// model context, blocks exact repeats, and ends the run when the model will not stop.
+
+export type LoopGuardPolicy = {
+  maxIdenticalCalls: number
+  maxBlockedCalls: number
+  toolCallBudget: number | null
+}
+
+export type LoopGuardDecision = {
+  action: "allow" | "block" | "stop"
+  reason?: string
+}
+
+type JsonLike = string | number | boolean | null | undefined | JsonLike[] | { [key: string]: JsonLike }
+
+const DEFAULT_POLICY: LoopGuardPolicy = { maxIdenticalCalls: 2, maxBlockedCalls: 3, toolCallBudget: null }
+const STRICT_POLICY: LoopGuardPolicy = { maxIdenticalCalls: 1, maxBlockedCalls: 2, toolCallBudget: 40 }
+const DEFAULT_STRICT_PROVIDERS = ["qwen4-tailnet"]
+const STATE_CHANGING_TOOLS = new Set(["edit", "write"])
+// Polling tools legitimately repeat the same arguments while they wait for background work.
+const POLLING_TOOLS = new Set(["bg_wait", "subagent", "subagent_supervisor", "contact_supervisor"])
+const WRAP_UP_MESSAGE =
+  "Loop guard: you were repeating tool calls without making progress, so tool use is stopped for this request. " +
+  "Answer the user's last request now, without calling tools, using only what you have already found. " +
+  "Say plainly what you could not verify."
+
+function normalize(value: JsonLike): JsonLike {
+  if (typeof value === "string") return value.trim()
+  if (Array.isArray(value)) return value.map(normalize)
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, normalize(value[key])]),
+    )
+  }
+  return value
+}
+
+export function callFingerprint(toolName: string, input: object): string {
+  return `${toolName}:${JSON.stringify(normalize(input as JsonLike))}`
+}
+
+export class LoopGuard {
+  private counts = new Map<string, number>()
+  private toolCalls = 0
+  private blockedCalls = 0
+
+  reset(): void {
+    this.counts.clear()
+    this.toolCalls = 0
+    this.blockedCalls = 0
+  }
+
+  decide(toolName: string, input: object, policy: LoopGuardPolicy): LoopGuardDecision {
+    if (POLLING_TOOLS.has(toolName)) return { action: "allow" }
+
+    if (policy.toolCallBudget !== null && this.toolCalls >= policy.toolCallBudget) {
+      return this.refuse(
+        `Tool-call budget of ${policy.toolCallBudget} for this request is used up. ` +
+          "Stop exploring and answer the user with what you have.",
+        policy,
+      )
+    }
+
+    const fingerprint = callFingerprint(toolName, input)
+    const previous = this.counts.get(fingerprint) ?? 0
+
+    if (previous >= policy.maxIdenticalCalls) {
+      return this.refuse(
+        `You already ran this exact ${toolName} call ${previous} time(s) for this request and its result has not changed. ` +
+          "Do not run it again. Use the earlier result, try something different, or answer the user now.",
+        policy,
+      )
+    }
+
+    this.toolCalls++
+    if (STATE_CHANGING_TOOLS.has(toolName)) {
+      this.counts.clear()
+    } else {
+      this.counts.set(fingerprint, previous + 1)
+    }
+    return { action: "allow" }
+  }
+
+  private refuse(reason: string, policy: LoopGuardPolicy): LoopGuardDecision {
+    this.blockedCalls++
+    return { action: this.blockedCalls >= policy.maxBlockedCalls ? "stop" : "block", reason }
+  }
+}
+
+type LoopGuardOptions = { env?: Record<string, string | undefined> }
+function strictProviders(env: Record<string, string | undefined>): Set<string> {
+  const configured = env.PI_LOOP_GUARD_STRICT_PROVIDERS
+  const providers = configured === undefined ? DEFAULT_STRICT_PROVIDERS : configured.split(",")
+  return new Set(providers.map((provider) => provider.trim()).filter(Boolean))
+}
+
+export default function registerLoopGuard(pi: ExtensionAPI, options: LoopGuardOptions = {}) {
+  const strict = strictProviders(options.env ?? process.env)
+  const guard = new LoopGuard()
+  let stopped = false
+  let wrapUpSent = false
+
+  pi.on("before_agent_start", (event) => {
+    if (event.messageType !== "user") return
+    guard.reset()
+    stopped = false
+    wrapUpSent = false
+  })
+
+  pi.on("tool_call", (event, ctx) => {
+    if (stopped) {
+      return { block: true, reason: "Loop guard: tool use is stopped for this request. Answer without tools.", terminate: true }
+    }
+
+    const provider = ctx.model?.provider
+    const policy = provider !== undefined && strict.has(provider) ? STRICT_POLICY : DEFAULT_POLICY
+    const decision = guard.decide(event.toolName, event.input, policy)
+
+    if (decision.action === "allow") return
+    if (decision.action === "block") return { block: true, reason: `Loop guard: ${decision.reason}` }
+
+    stopped = true
+    ctx.ui.notify(`Loop guard stopped repeated tool calls: ${decision.reason}`, "warning")
+    return { block: true, reason: `Loop guard: ${decision.reason}`, terminate: true }
+  })
+
+  pi.on("agent_settled", () => {
+    if (!stopped || wrapUpSent) return
+    wrapUpSent = true
+    pi.sendMessage({ customType: "loop-guard", content: WRAP_UP_MESSAGE, display: true }, { triggerTurn: true })
+  })
+}

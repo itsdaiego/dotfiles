@@ -1,0 +1,1 @@
+../../agent/extensions/zz-loop-guard.ts
