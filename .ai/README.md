@@ -19,6 +19,7 @@ This folder is the shared memory for every agent harness on this Mac: Claude Cod
 | `eve/oncall-intake-brain.md` | File-based, bounded-window tracker for oncall-intake items (see the `brain-oncall` skill). Separate from the `oncall-intake` dashboard's `~/ai/eve/oncall-intake/pings.json`. |
 | `eve/review-queue.md` | GitLab-only snapshot of open MRs that request Daiego as a reviewer. The `review-queue` skill refreshes it before reporting pending reviews, re-reviews, and author follow-ups. |
 | `eve/pinned-session-findings.md` | Durable findings, decisions, progress, and next steps recovered from pinned agent sessions. Live tasks still belong in `eve/brain.md`. |
+| `local-models/` | How each locally hosted model is set up, how it misbehaves in the harnesses, and the fixes that work, with measurements. Start at `local-models/README.md`. Read the model's note before you debug, tune, or benchmark a local model. |
 
 Add a new top-level folder for a new area of life or work, such as `personal/`. Do not mix Eve work into it.
 
