@@ -75,3 +75,24 @@ test("fails open when rtk is missing", () => {
   assert.equal(result.status, 0)
   assert.equal(result.stdout, "")
 })
+
+test("Claude settings call the hook through a shim that rtk recognizes", () => {
+  // rtk only treats Claude's Bash hook as installed when the command is `rtk hook claude`
+  // or names rtk-rewrite.sh. Otherwise it prints "No hook installed" into tool output.
+  const settings = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../.claude/settings.json"), "utf8"))
+  const bashHooks = settings.hooks.PreToolUse.filter((entry: { matcher: string }) => entry.matcher === "Bash")
+  const commands = bashHooks.flatMap((entry: { hooks: Array<{ command: string }> }) => entry.hooks.map((hook) => hook.command))
+  assert.deepEqual(commands, ['sh "$HOME/.claude/hooks/rtk-rewrite.sh"'])
+
+  const shim = resolve(import.meta.dirname, "../../.claude/hooks/rtk-rewrite.sh")
+  const run = (command: string) => {
+    rmSync(join(workdir, "rtk-stdin"), { force: true })
+    return spawnSync("sh", [shim], {
+      input: JSON.stringify(bash(command)),
+      encoding: "utf8",
+      env: { ...process.env, RTK_HOOK_BIN: fakeRtk },
+    })
+  }
+  assert.equal(run("rg -ln needle .").stdout, "")
+  assert.equal(run("git status").stdout, '{"rewritten":true}')
+})
