@@ -2,9 +2,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
-import { loadConfig, resolveColors } from "./config";
+import { loadConfig } from "./config";
 import { getFileDiff, getGitDiff, isGitRepo } from "./git";
-import { renderWidget } from "./renderer";
 import { FileTracker } from "./tracker";
 import type { FileEntry, GitDiffSnapshot } from "./types";
 import { ChangeType } from "./types";
@@ -379,24 +378,15 @@ export default function diffFilesExtension(pi: any): void {
 
 	const inGit = isGitRepo(config.cwd);
 
-	function updateWidget(ctx: any, theme?: any): void {
-		const colors = resolveColors(theme);
-
-		// Resolve change types from current git state
+	// Keep the tracker in sync with Git without rendering anything. The changed
+	// files are only shown on demand via the /diff-files command, so the widget
+	// never occupies screen space during normal use.
+	function syncTracker(): void {
 		if (inGit) {
 			const currentDiff = getGitDiff(config.cwd);
 			tracker.resolveFromGitDiff(currentDiff);
 			clearResolved(tracker, currentDiff);
 		}
-
-		const lines = renderWidget(tracker.getEntries(), colors, config);
-		if (lines.length > 0) {
-			ctx.ui.setWidget(WIDGET_KEY, lines, { placement: "aboveEditor" });
-		} else {
-			ctx.ui.setWidget(WIDGET_KEY, undefined);
-		}
-
-		// ── Footer status (removed — widget already shows diff summary) ─────
 	}
 
 	// ── write/edit tool_call ──────────────────────────────────────────────
@@ -459,63 +449,11 @@ export default function diffFilesExtension(pi: any): void {
 		}
 	});
 
-	// ── Flash state ─────────────────────────────────────────────────────
-	let sizeAtTurnStart = 0;
-	let flashTimer: ReturnType<typeof setTimeout> | null = null;
-
-	function renderFlashWidget(ctx: any, theme: any, addedCount: number): void {
-		const colors = resolveColors(theme);
-		const entries = tracker.getEntries();
-		const visible = config.includeDeleted
-			? entries
-			: entries.filter((e: FileEntry) => e.changeType !== ChangeType.Deleted);
-
-		const lines: string[] = [];
-		lines.push(
-			`${colors.fgCreated}↯ ${addedCount} ${addedCount === 1 ? "file" : "files"} added this turn${colors.rst}`,
-		);
-		const shown = visible.slice(0, Math.max(1, config.maxLines - 1));
-		for (const e of shown) {
-			const prefix =
-				e.changeType === ChangeType.Created
-					? `${colors.fgCreated}+${colors.rst}`
-					: e.changeType === ChangeType.Edited
-						? `${colors.fgEdited}~${colors.rst}`
-						: `${colors.fgDeleted}-${colors.rst}`;
-			lines.push(` ${prefix} ${colors.fgDim}${e.relPath}${colors.rst}`);
-		}
-		const remaining = visible.length - shown.length;
-		if (remaining > 0) {
-			lines.push(`${colors.fgMuted}  … ${remaining} more${colors.rst}`);
-		}
-		ctx.ui.setWidget(WIDGET_KEY, lines, { placement: "aboveEditor" });
-	}
-
-	// ── turn_start ────────────────────────────────────────────────────────
-	pi.on("turn_start", async (_event: any, _ctx: any) => {
-		sizeAtTurnStart = tracker.size;
-	});
-
 	// ── turn_end ────────────────────────────────────────────────────────
-	pi.on("turn_end", async (_event: any, ctx: any) => {
-		if (tracker.size === 0) return;
-
-		if (flashTimer) {
-			clearTimeout(flashTimer);
-			flashTimer = null;
-		}
-
-		const addedThisTurn = tracker.size - sizeAtTurnStart;
-
-		if (addedThisTurn > 0) {
-			renderFlashWidget(ctx, ctx?.theme, addedThisTurn);
-			flashTimer = setTimeout(() => {
-				flashTimer = null;
-				updateWidget(ctx, ctx?.theme);
-			}, 1200);
-		} else {
-			updateWidget(ctx, ctx?.theme);
-		}
+	// Only keep the tracker in sync. No widget is rendered; /diff-files shows
+	// the changed files when the user asks for them.
+	pi.on("turn_end", async () => {
+		syncTracker();
 	});
 
 	// ── session_start ───────────────────────────────────────────────────
@@ -575,7 +513,6 @@ export default function diffFilesExtension(pi: any): void {
 			const currentDiff = getGitDiff(config.cwd);
 			tracker.resolveFromGitDiff(currentDiff);
 			const cleared = clearResolved(tracker, currentDiff);
-			updateWidget(ctx, ctx?.theme);
 			ctx.ui.notify(
 				cleared === 1 ? "Removed 1 resolved file." : `Removed ${cleared} resolved files.`,
 				"info",
