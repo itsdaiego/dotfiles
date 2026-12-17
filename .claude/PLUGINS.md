@@ -36,7 +36,6 @@ Security testing commands (copy from dotfiles `.claude/commands/`):
 ```bash
 # 1. Symlink or copy .claude config
 cp -r dotfiles/.claude/CLAUDE.md ~/.claude/
-cp -r dotfiles/.claude/RTK.md ~/.claude/
 cp -r dotfiles/.claude/settings.json ~/.claude/
 cp -r dotfiles/.claude/skills/ ~/.claude/skills/
 cp -r dotfiles/.claude/commands/ ~/.claude/commands/

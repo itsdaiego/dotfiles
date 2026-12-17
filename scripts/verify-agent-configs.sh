@@ -76,8 +76,6 @@ node --experimental-strip-types --test scripts/tests/atomic-commit-discipline.te
 node --experimental-strip-types --test scripts/tests/pi-aws-command-guard.test.ts
 node --experimental-strip-types --test scripts/tests/pi-process-budget-guard.test.ts
 node --experimental-strip-types --test scripts/tests/pi-loop-guard.test.ts
-node --experimental-strip-types --test scripts/tests/pi-rtk.test.ts
-node --experimental-strip-types --test scripts/tests/claude-rtk-hook.test.ts
 node --experimental-strip-types --test scripts/tests/pi-personal-claude-config.test.ts
 node --experimental-strip-types --test scripts/tests/pi-pocket-typecheck-guard.test.ts
 
