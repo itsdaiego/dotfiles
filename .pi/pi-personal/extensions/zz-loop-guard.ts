@@ -32,6 +32,15 @@ const THINKING_BUDGET_FIELD = "thinking_budget_tokens"
 // Small models tend to keep exploring after they already have the answer. A short reminder in
 // the tool result, which the model reads, gets them to answer before the hard budget stops them.
 const FIRST_BUDGET_REMINDER = 15
+// A capped model can also loop inside its reasoning: the cap cuts the same analysis off before
+// a conclusion, the model makes one more (different) tool call, and the chat template drops the
+// old reasoning, so the next turn starts the same analysis again. Repeated reasoning longer
+// than this is treated like a repeated tool call.
+const MIN_REPEATED_THINKING_CHARS = 1000
+const REPEATED_THINKING_OVERLAP = 0.9
+const REPEATED_THINKING_REASON =
+  "you produced the same reasoning on consecutive turns without reaching a conclusion, so tool use is stopped. " +
+  "Answer the user now with what you have already found."
 const BUDGET_REMINDER_INTERVAL = 10
 const STATE_CHANGING_TOOLS = new Set(["edit", "write"])
 // Polling tools legitimately repeat the same arguments while they wait for background work.
@@ -126,12 +135,32 @@ function thinkingBudget(env: Record<string, string | undefined>): number | null 
   return parsed
 }
 
+function thinkingText(message: unknown): string {
+  const content = (message as { content?: unknown })?.content
+  if (!Array.isArray(content)) return ""
+  return content
+    .filter((part) => part?.type === "thinking" && typeof part.thinking === "string")
+    .map((part) => part.thinking as string)
+    .join("")
+    .trim()
+}
+
+export function isRepeatedThinking(previous: string, current: string): boolean {
+  const shorter = Math.min(previous.length, current.length)
+  if (shorter < MIN_REPEATED_THINKING_CHARS) return false
+  let shared = 0
+  while (shared < shorter && previous[shared] === current[shared]) shared++
+  return shared >= shorter * REPEATED_THINKING_OVERLAP
+}
+
 export default function registerLoopGuard(pi: ExtensionAPI, options: LoopGuardOptions = {}) {
   const env = options.env ?? process.env
   const strict = strictProviders(env)
   const budget = thinkingBudget(env)
   const guard = new LoopGuard()
   let stopped = false
+  let stopReason = "tool use is stopped for this request. Answer without tools."
+  let lastThinking = ""
   let wrapUpSent = false
   let lastReminderAt = 0
 
@@ -141,11 +170,27 @@ export default function registerLoopGuard(pi: ExtensionAPI, options: LoopGuardOp
     stopped = false
     wrapUpSent = false
     lastReminderAt = 0
+    lastThinking = ""
+    stopReason = "tool use is stopped for this request. Answer without tools."
+  })
+
+  pi.on("message_end", (event, ctx) => {
+    const message = (event as { message?: { role?: string } }).message
+    const provider = ctx.model?.provider
+    if (stopped || message?.role !== "assistant" || provider === undefined || !strict.has(provider)) return
+    const thinking = thinkingText(message)
+    if (thinking === "") return
+    if (isRepeatedThinking(lastThinking, thinking)) {
+      stopped = true
+      stopReason = REPEATED_THINKING_REASON
+      ctx.ui.notify(`Loop guard stopped repeated reasoning: ${REPEATED_THINKING_REASON}`, "warning")
+    }
+    lastThinking = thinking
   })
 
   pi.on("tool_call", (event, ctx) => {
     if (stopped) {
-      return { block: true, reason: "Loop guard: tool use is stopped for this request. Answer without tools.", terminate: true }
+      return { block: true, reason: `Loop guard: ${stopReason}`, terminate: true }
     }
 
     const provider = ctx.model?.provider

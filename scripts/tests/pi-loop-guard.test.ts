@@ -261,3 +261,57 @@ test("reminds strict providers of the tool budget so they answer before it runs 
   assert.deepEqual(await nudges("qwen4-tailnet"), [15, 25, 35])
   assert.deepEqual(await nudges("anthropic"), [])
 })
+
+const RUMINATION = "Let me analyze derive_piece_blunder_features carefully. ".repeat(75)
+
+function assistantTurn(thinking: string) {
+  return { message: { role: "assistant", content: [{ type: "thinking", thinking }, { type: "toolCall", name: "bash" }] } }
+}
+
+test("forces an answer when a strict model repeats the same reasoning on consecutive turns", async () => {
+  // A live Qwen session produced byte-identical 4,210-character thinking on 16 turns in a row.
+  // Each turn the thinking cap cut the analysis off before a conclusion, the model made one more
+  // different search, and its chat template dropped the old thinking, so it started over.
+  const { emit } = createPayloadHarness("qwen4-tailnet")
+  await emit("before_agent_start", { messageType: "user", prompt: "find blunder gaps" })
+
+  await emit("message_end", assistantTurn(RUMINATION))
+  assert.equal(await emit("tool_call", { toolName: "bash", input: { command: "rg a" } }), undefined)
+
+  await emit("message_end", assistantTurn(RUMINATION))
+  const blocked = (await emit("tool_call", { toolName: "bash", input: { command: "rg b" } })) as {
+    block: boolean
+    terminate?: boolean
+    reason: string
+  }
+  assert.deepEqual([blocked.block, blocked.terminate], [true, true])
+  assert.match(blocked.reason, /same reasoning/)
+
+  await emit("agent_settled", {})
+  await emit("before_agent_start", { messageType: "custom" })
+  const request = { ...payload(), tools: [{ type: "function" }] }
+  const result = (await emit("before_provider_request", { payload: request })) as Record<string, unknown>
+  assert.equal("tools" in result, false)
+})
+
+test("does not treat short or changing reasoning as a loop", async () => {
+  const { emit } = createPayloadHarness("qwen4-tailnet")
+  await emit("before_agent_start", { messageType: "user", prompt: "find blunder gaps" })
+  for (let index = 0; index < 5; index++) {
+    await emit("message_end", assistantTurn("Read the file next."))
+    assert.equal(await emit("tool_call", { toolName: "read", input: { path: `a${index}` } }), undefined)
+  }
+  for (let index = 0; index < 5; index++) {
+    await emit("message_end", assistantTurn(`${index} `.repeat(400) + RUMINATION))
+    assert.equal(await emit("tool_call", { toolName: "read", input: { path: `b${index}` } }), undefined)
+  }
+})
+
+test("leaves other providers' reasoning alone", async () => {
+  const { emit } = createPayloadHarness("anthropic")
+  await emit("before_agent_start", { messageType: "user", prompt: "big task" })
+  for (let index = 0; index < 3; index++) {
+    await emit("message_end", assistantTurn(RUMINATION))
+    assert.equal(await emit("tool_call", { toolName: "read", input: { path: `c${index}` } }), undefined)
+  }
+})
