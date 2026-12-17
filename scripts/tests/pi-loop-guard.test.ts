@@ -145,3 +145,63 @@ test("other providers get the default policy with no tool-call budget", async ()
   assert.equal(await emit("tool_call", bashCall), undefined)
   assert.equal(((await emit("tool_call", bashCall)) as { block: boolean }).block, true)
 })
+
+function createPayloadHarness(provider: string, env: Record<string, string | undefined> = {}) {
+  const handlers = new Map<string, Handler[]>()
+  const pi = {
+    on(name: string, handler: Handler) {
+      handlers.set(name, [...(handlers.get(name) ?? []), handler])
+    },
+    sendMessage() {},
+  }
+  const ctx = { model: { provider, id: "model" }, ui: { notify() {} } }
+  registerLoopGuard(pi as never, { env })
+  const emit = async (name: string, event: unknown) => {
+    let result: unknown
+    for (const handler of handlers.get(name) ?? []) result = await handler(event, ctx)
+    return result
+  }
+  return { emit }
+}
+
+const payload = () => ({ model: "qwen4-a3b-local", messages: [], max_tokens: 8192 })
+
+test("caps per-turn thinking for strict providers so a model that has the answer stops deliberating", async () => {
+  const { emit } = createPayloadHarness("qwen4-tailnet")
+  await emit("before_agent_start", { messageType: "user", prompt: "find blunder gaps" })
+  const result = (await emit("before_provider_request", { payload: payload() })) as Record<string, unknown>
+  assert.equal(result.thinking_budget_tokens, 1024)
+  assert.equal(result.max_tokens, 8192)
+})
+
+test("uses a tighter thinking cap for the forced wrap-up answer", async () => {
+  const { emit } = createPayloadHarness("qwen4-tailnet")
+  await emit("before_agent_start", { messageType: "user", prompt: "find blunder gaps" })
+  await emit("tool_call", bashCall)
+  await emit("tool_call", bashCall)
+  await emit("tool_call", bashCall)
+  await emit("agent_settled", {})
+  await emit("before_agent_start", { messageType: "custom" })
+  const result = (await emit("before_provider_request", { payload: payload() })) as Record<string, unknown>
+  assert.equal(result.thinking_budget_tokens, 256)
+})
+
+test("leaves other providers' payloads untouched", async () => {
+  const { emit } = createPayloadHarness("anthropic")
+  assert.equal(await emit("before_provider_request", { payload: payload() }), undefined)
+})
+
+test("the thinking cap can be tuned or turned off from the environment", async () => {
+  const tuned = createPayloadHarness("qwen4-tailnet", { PI_LOOP_GUARD_THINKING_BUDGET: "2048" })
+  const tunedResult = (await tuned.emit("before_provider_request", { payload: payload() })) as Record<string, unknown>
+  assert.equal(tunedResult.thinking_budget_tokens, 2048)
+
+  const off = createPayloadHarness("qwen4-tailnet", { PI_LOOP_GUARD_THINKING_BUDGET: "off" })
+  assert.equal(await off.emit("before_provider_request", { payload: payload() }), undefined)
+})
+
+test("keeps a thinking budget the caller already set", async () => {
+  const { emit } = createPayloadHarness("qwen4-tailnet")
+  const explicit = { ...payload(), thinking_budget_tokens: 64 }
+  assert.equal(await emit("before_provider_request", { payload: explicit }), undefined)
+})

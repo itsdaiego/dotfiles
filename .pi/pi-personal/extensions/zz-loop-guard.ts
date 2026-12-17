@@ -4,6 +4,11 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 // for hundreds of turns. Compaction then hides the earlier attempts from the model, so it
 // keeps "rediscovering" the call. This guard keeps its own per-prompt history outside the
 // model context, blocks exact repeats, and ends the run when the model will not stop.
+//
+// The same models also stall without repeating anything: they find the answer, then spend
+// tens of thousands of reasoning tokens second-guessing it inside one turn. Strict providers
+// therefore get a per-turn thinking budget, which llama.cpp enforces by closing the reasoning
+// block and making the model write its reply.
 
 export type LoopGuardPolicy = {
   maxIdenticalCalls: number
@@ -21,6 +26,9 @@ type JsonLike = string | number | boolean | null | undefined | JsonLike[] | { [k
 const DEFAULT_POLICY: LoopGuardPolicy = { maxIdenticalCalls: 2, maxBlockedCalls: 3, toolCallBudget: null }
 const STRICT_POLICY: LoopGuardPolicy = { maxIdenticalCalls: 1, maxBlockedCalls: 2, toolCallBudget: 40 }
 const DEFAULT_STRICT_PROVIDERS = ["qwen4-tailnet"]
+const DEFAULT_THINKING_BUDGET = 1024
+const WRAP_UP_THINKING_BUDGET = 256
+const THINKING_BUDGET_FIELD = "thinking_budget_tokens"
 const STATE_CHANGING_TOOLS = new Set(["edit", "write"])
 // Polling tools legitimately repeat the same arguments while they wait for background work.
 const POLLING_TOOLS = new Set(["bg_wait", "subagent", "subagent_supervisor", "contact_supervisor"])
@@ -101,8 +109,19 @@ function strictProviders(env: Record<string, string | undefined>): Set<string> {
   return new Set(providers.map((provider) => provider.trim()).filter(Boolean))
 }
 
+// Returns null when the operator turned the cap off with "off" or "0".
+function thinkingBudget(env: Record<string, string | undefined>): number | null {
+  const configured = env.PI_LOOP_GUARD_THINKING_BUDGET?.trim()
+  if (configured === undefined || configured === "") return DEFAULT_THINKING_BUDGET
+  const parsed = Number(configured)
+  if (!Number.isInteger(parsed) || parsed <= 0) return null
+  return parsed
+}
+
 export default function registerLoopGuard(pi: ExtensionAPI, options: LoopGuardOptions = {}) {
-  const strict = strictProviders(options.env ?? process.env)
+  const env = options.env ?? process.env
+  const strict = strictProviders(env)
+  const budget = thinkingBudget(env)
   const guard = new LoopGuard()
   let stopped = false
   let wrapUpSent = false
@@ -129,6 +148,15 @@ export default function registerLoopGuard(pi: ExtensionAPI, options: LoopGuardOp
     stopped = true
     ctx.ui.notify(`Loop guard stopped repeated tool calls: ${decision.reason}`, "warning")
     return { block: true, reason: `Loop guard: ${decision.reason}`, terminate: true }
+  })
+
+  pi.on("before_provider_request", (event, ctx) => {
+    const provider = ctx.model?.provider
+    if (budget === null || provider === undefined || !strict.has(provider)) return
+    const payload = event.payload as Record<string, unknown> | null
+    if (!payload || typeof payload !== "object" || THINKING_BUDGET_FIELD in payload) return
+    const cap = stopped ? Math.min(budget, WRAP_UP_THINKING_BUDGET) : budget
+    return { ...payload, [THINKING_BUDGET_FIELD]: cap }
   })
 
   pi.on("agent_settled", () => {
