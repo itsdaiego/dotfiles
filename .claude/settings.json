@@ -14,7 +14,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "rtk hook claude"
+            "command": "node --experimental-strip-types \"$HOME/.claude/hooks/rtk-safe-rewrite.ts\""
           }
         ]
       },
