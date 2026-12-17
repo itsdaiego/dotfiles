@@ -152,11 +152,22 @@ export default function registerLoopGuard(pi: ExtensionAPI, options: LoopGuardOp
 
   pi.on("before_provider_request", (event, ctx) => {
     const provider = ctx.model?.provider
-    if (budget === null || provider === undefined || !strict.has(provider)) return
+    if (provider === undefined || !strict.has(provider)) return
     const payload = event.payload as Record<string, unknown> | null
-    if (!payload || typeof payload !== "object" || THINKING_BUDGET_FIELD in payload) return
-    const cap = stopped ? Math.min(budget, WRAP_UP_THINKING_BUDGET) : budget
-    return { ...payload, [THINKING_BUDGET_FIELD]: cap }
+    if (!payload || typeof payload !== "object") return
+
+    let next: Record<string, unknown> | undefined
+    if (stopped) {
+      // A model that ignores the wrap-up message keeps calling blocked tools and ends with no
+      // reply. Without a tool list, writing the answer is the only thing it can do.
+      const { tools: _tools, tool_choice: _toolChoice, ...rest } = payload
+      next = rest
+    }
+    if (budget !== null && !(THINKING_BUDGET_FIELD in payload)) {
+      const cap = stopped ? Math.min(budget, WRAP_UP_THINKING_BUDGET) : budget
+      next = { ...(next ?? payload), [THINKING_BUDGET_FIELD]: cap }
+    }
+    return next
   })
 
   pi.on("agent_settled", () => {

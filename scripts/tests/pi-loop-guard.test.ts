@@ -205,3 +205,33 @@ test("keeps a thinking budget the caller already set", async () => {
   const explicit = { ...payload(), thinking_budget_tokens: 64 }
   assert.equal(await emit("before_provider_request", { payload: explicit }), undefined)
 })
+
+test("removes tools from the wrap-up request so the model has to write its answer", async () => {
+  // A live Qwen run ignored the "answer without tools" message, kept calling blocked tools,
+  // and ended with no reply at all. Withholding the tool list makes the answer the only option.
+  const stopAndRequest = async (provider: string) => {
+    const { emit } = createPayloadHarness(provider)
+    await emit("before_agent_start", { messageType: "user", prompt: "find blunder gaps" })
+    for (let index = 0; index < 3; index++) await emit("tool_call", bashCall)
+    await emit("before_agent_start", { messageType: "custom" })
+    const request = { ...payload(), tools: [{ type: "function" }], tool_choice: "auto" }
+    return (await emit("before_provider_request", { payload: request })) as Record<string, unknown> | undefined
+  }
+
+  const strict = await stopAndRequest("qwen4-tailnet")
+  assert.ok(strict)
+  assert.equal("tools" in strict, false)
+  assert.equal("tool_choice" in strict, false)
+  assert.deepEqual(strict.messages, [])
+
+  // Hosted APIs can reject tool-use history without tool definitions, so only strict local providers lose tools.
+  assert.equal(await stopAndRequest("anthropic"), undefined)
+})
+
+test("keeps tools on normal requests", async () => {
+  const { emit } = createPayloadHarness("qwen4-tailnet")
+  await emit("before_agent_start", { messageType: "user", prompt: "find blunder gaps" })
+  const request = { ...payload(), tools: [{ type: "function" }] }
+  const result = (await emit("before_provider_request", { payload: request })) as Record<string, unknown>
+  assert.deepEqual(result.tools, [{ type: "function" }])
+})
