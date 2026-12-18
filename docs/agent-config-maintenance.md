@@ -31,6 +31,8 @@ Installed Pi, Claude Code, and Codex files must point to the primary checkout at
 
 `pi-personal` has its own root at `~/.pi/pi-personal`. Put shared extensions, prompts, skills, agents, and themes under `.pi/agent/`, then add a relative symlink from `pi-personal` when it needs the resource. Keep `pi-personal` settings separate when the difference is intentional.
 
+Every skill in `.agent-customizations`, `.claude/skills`, or `.codex/skills` must also exist in `.pi/agent/skills`, and `.pi/pi-personal/skills` must link to each one with `../../agent/skills/<name>`. `scripts/tests/test-agent-skill-routing.sh` fails when a skill is missing from either Pi profile. It skips three skills on purpose. `copy-all` only reads Claude Code and Codex session records. The `pi` profile gets `graphify` from the `graphify-pi` package. Omarchy installs its own `omarchy` skill under `~/.agents/skills`, which every Pi profile loads, so `pi-personal` does not link the copy in this repository.
+
 The `pi-claude-cli` provider runs the Claude Code CLI. In `pi`, it uses the Eve work login in `~/.claude`. In `pi-personal`, the `.pi/pi-personal/extensions/claude-personal-config.ts` extension sets `PI_CLAUDE_CLI_CONFIG_DIR` to `~/.claude-personal`, so the provider uses the same login as `claude-personal`. A value that is already set in the environment takes priority.
 
 Both Codex homes and Claude Code use the shared `.agent-customizations` directory for cross-harness behavior. Add portable skills and hook scripts there when the harnesses can use the same implementation. Keep generated first-party skills and downloaded plugins out of the repository.

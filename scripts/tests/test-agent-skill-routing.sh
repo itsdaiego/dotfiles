@@ -124,4 +124,28 @@ grep -F 'pi.registerCommand("mr-risk"' .pi/agent/extensions/mr-commands/index.ts
 ! grep -F 'pi.registerCommand("review-risk"' .pi/agent/extensions/mr-commands/index.ts >/dev/null
 ! grep -F 'pi.registerCommand("walle-review-risk"' .pi/agent/extensions/mr-commands/index.ts >/dev/null
 
+# Every skill shared with Claude Code or Codex must also load in both Pi
+# profiles. pi-personal reaches each one through the shared .pi/agent entry.
+# copy-all only exports Claude Code and Codex session records. Pi already gets
+# graphify from the graphify-pi package, and Omarchy installs its own omarchy
+# skill under ~/.agents/skills, which every Pi profile loads.
+for skill_file in .agent-customizations/*/SKILL.md .claude/skills/*/SKILL.md \
+  .codex/skills/*/SKILL.md .pi/agent/skills/*/SKILL.md
+do
+  skill_name=$(basename -- "$(dirname -- "$skill_file")")
+  case "$skill_name" in
+    copy-all|graphify) continue ;;
+  esac
+  test -f ".pi/agent/skills/$skill_name/SKILL.md" || {
+    printf 'Missing from pi: %s\n' "$skill_name" >&2
+    exit 1
+  }
+  [ "$skill_name" = omarchy ] && continue
+  test "$(readlink ".pi/pi-personal/skills/$skill_name")" = "../../agent/skills/$skill_name" || {
+    printf 'Missing from pi-personal: %s\n' "$skill_name" >&2
+    exit 1
+  }
+  test -f ".pi/pi-personal/skills/$skill_name/SKILL.md"
+done
+
 printf 'Automatic skill routing checks passed.\n'
