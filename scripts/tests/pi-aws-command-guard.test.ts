@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
 import { test } from "node:test"
 import registerAwsCommandGuard, {
   classifyAwsCommand,
@@ -68,4 +70,76 @@ test("prompts before an aws write and honors the answer", async () => {
     block: true,
     reason: "User denied this AWS command. Do not retry it through another command, script, or tool.",
   })
+})
+
+async function deletePrompts(command: string): Promise<number> {
+  const handlers = new Map<string, (event: unknown, context: unknown) => Promise<unknown>>()
+  registerAwsCommandGuard({
+    on(event: string, handler: (event: unknown, context: unknown) => Promise<unknown>) {
+      handlers.set(event, handler)
+    },
+  } as never)
+
+  let prompts = 0
+  const context = {
+    hasUI: true,
+    ui: {
+      async confirm() {
+        prompts++
+        return true
+      },
+    },
+  }
+  await handlers.get("tool_call")?.({ toolName: "bash", input: { command } }, context)
+  await handlers.get("user_bash")?.({ command }, context)
+  return prompts / 2
+}
+
+test("deletes nested temporary and cache folders without asking", async () => {
+  const home = homedir()
+  for (const command of [
+    "rm -rf /tmp/worktrees/chessan/dark-theme-main",
+    "cd /tmp/worktrees/chessan/dark-theme; rm -rf /tmp/worktrees/chessan/dark-theme-main; git worktree add -q x",
+    `for d in main branch; do rm -rf /tmp/darkwork/cmp-$d; mkdir -p /tmp/darkwork/cmp-$d; done`,
+    `rm -rf "/tmp/darkwork/cmp-\${d}" /tmp/darkwork/dist 2>/dev/null`,
+    "(rm -rf /private/tmp/pi-run/out)",
+    "rm -rf /tmp/darkwork/*.log",
+    `rm -rf "${tmpdir()}/pi-scratch"`,
+    `rm -rf "$TMPDIR/pi-scratch"`,
+    "rm -rf ~/.cache/pi-test/build",
+    `rm -rf "$HOME/Library/Caches/pi-test"`,
+    `rm -rf ${home}/.cache/pi-test`,
+    "X=/tmp/pi-test/out\nrm -rf \"$X\"",
+  ]) {
+    assert.equal(await deletePrompts(command), 0, command)
+  }
+})
+
+test("still asks before risky recursive forced deletions", async () => {
+  const dir = mkdtempSync("/tmp/pi-guard-")
+  const link = `${dir}/link`
+  symlinkSync(homedir(), link)
+  try {
+    for (const command of [
+      "rm -rf /tmp",
+      "rm -rf /tmp/",
+      "rm -rf /tmp/*",
+      "rm -rf /tmp/$X",
+      `rm -rf "/tmp/\${X}"`,
+      "rm -rf /tmp/pi-test/../../Users",
+      "rm -rf /tmp/pi-test/",
+      `rm -rf ${link}`,
+      `rm -rf ${link}/child`,
+      "rm -rf ~/.cache",
+      "rm -rf ~/Library/Caches",
+      "rm -rf /tmp/pi-test/$(whoami)",
+      "rm -rf /tmp/pi-test/out ~/Documents",
+      "rm -rf ~/Documents/code-stuff/build",
+      "rm -rf /tmp/pi-test/out; rm -rf ./build",
+    ]) {
+      assert.equal(await deletePrompts(command), 1, command)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

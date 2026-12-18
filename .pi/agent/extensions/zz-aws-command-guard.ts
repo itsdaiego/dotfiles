@@ -1,4 +1,6 @@
-import { lstatSync } from "node:fs"
+import { lstatSync, realpathSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { join } from "node:path"
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 
 const AWS_NO_UI_REASON =
@@ -262,7 +264,7 @@ type RecursiveForcedDelete = {
 
 function recursiveForcedDeletes(command: string): RecursiveForcedDelete[] {
   const deletes: RecursiveForcedDelete[] = []
-  for (const match of command.matchAll(/\brm\b([^;&|\n]*)/gi)) {
+  for (const match of command.matchAll(/\brm\b([^;&|\n)]*)/gi)) {
     const args = match[1]
     const recursive = /(?:^|\s)(?:--recursive|-[a-z]*r[a-z]*)(?=\s|$)/i.test(args)
     const forced = /(?:^|\s)(?:--force|-[a-z]*f[a-z]*)(?=\s|$)/i.test(args)
@@ -273,26 +275,78 @@ function recursiveForcedDeletes(command: string): RecursiveForcedDelete[] {
   return deletes
 }
 
-function isTmpChildPath(value: string): boolean {
-  if (!value.startsWith("/tmp/")) return false
-
-  const child = value.slice("/tmp/".length)
-  const isDirectTmpChild =
-    child.length > 0 &&
-    !child.includes("/") &&
-    child !== "." &&
-    child !== ".." &&
-    !/[\\\0*?[\]{}]/.test(child)
-  if (!isDirectTmpChild) return false
-
+// Folders whose contents are disposable. Deleting the folder itself still asks.
+function disposableRoots(): string[] {
+  const roots = ["/tmp", "/private/tmp", join(homedir(), ".cache"), join(homedir(), "Library", "Caches")]
+  const temp = tmpdir().replace(/\/+$/, "")
+  roots.push(temp)
   try {
-    return !lstatSync(value).isSymbolicLink()
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT"
+    roots.push(realpathSync(temp))
+  } catch {
+    // The temporary directory may not exist yet; the unresolved path is enough.
   }
+  return roots
 }
 
-function tmpChildVariableValue(command: string, before: number, variable: string): string | null {
+const PREFIX_VARIABLES: Record<string, () => string> = {
+  HOME: () => homedir(),
+  TMPDIR: () => tmpdir().replace(/\/+$/, ""),
+}
+
+// Removes shell quoting and expands a leading ~, $HOME, or $TMPDIR. Returns null for
+// shapes the guard cannot reason about, such as command substitution.
+function normalizeTarget(word: string): string | null {
+  if (/[`\\]|\$\(/.test(word)) return null
+  let value = word.replace(/["']/g, "")
+  if (value === "~" || value.startsWith("~/")) return homedir() + value.slice(1)
+  const prefix = value.match(/^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))(?=\/|$)/)
+  if (prefix) {
+    const expand = PREFIX_VARIABLES[prefix[1] ?? prefix[2]]
+    if (!expand) return value
+    value = expand() + value.slice(prefix[0].length)
+  }
+  return value
+}
+
+function hasSymlinkBelow(root: string, path: string): boolean {
+  let current = root
+  for (const segment of path.slice(root.length + 1).split("/")) {
+    current = `${current}/${segment}`
+    try {
+      if (lstatSync(current).isSymbolicLink()) return true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false
+      return true
+    }
+  }
+  return false
+}
+
+// A target is disposable when its fixed part names at least one folder below a
+// disposable root and nothing in it can climb out: no "..", no symlinks, and
+// variables or globs only after that fixed folder. An empty variable therefore
+// still points inside the fixed folder instead of at the root.
+function isDisposablePath(target: string): boolean {
+  if (target.endsWith("/") || /\$(?![A-Za-z_{])/.test(target)) return false
+
+  const dynamicAt = target.search(/[$*?[\]{}]/)
+  const fixed = dynamicAt < 0 ? target : target.slice(0, target.lastIndexOf("/", dynamicAt))
+  const dynamic = dynamicAt < 0 ? "" : target.slice(fixed.length)
+  if (dynamic && !/^\/(?:[^/]*[^/.][^/]*|[^/]*[$*?[{][^/]*)(?:\/[^/]+)*$/.test(dynamic)) return false
+  if (dynamic.split("/").some((segment) => segment === "." || segment === ".." || segment.startsWith(".*"))) {
+    return false
+  }
+
+  for (const root of disposableRoots()) {
+    if (!fixed.startsWith(`${root}/`)) continue
+    const segments = fixed.slice(root.length + 1).split("/")
+    if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) return false
+    return !hasSymlinkBelow(root, fixed)
+  }
+  return false
+}
+
+function assignedValue(command: string, before: number, variable: string): string | null {
   const previousLine = command
     .slice(0, before)
     .replace(/\s+$/, "")
@@ -302,9 +356,7 @@ function tmpChildVariableValue(command: string, before: number, variable: string
     /^\s*(?:readonly\s+)?([A-Za-z_][A-Za-z0-9_]*)=(?:"([^"$`\\]*)"|'([^'$`\\]*)'|([^\s"'$`\\]+))\s*$/,
   )
   if (!assignment || assignment[1] !== variable) return null
-
-  const value = assignment[2] ?? assignment[3] ?? assignment[4]
-  return value && isTmpChildPath(value) ? value : null
+  return assignment[2] ?? assignment[3] ?? assignment[4] ?? null
 }
 
 function isApprovedTmpDelete(command: string, deletion: RecursiveForcedDelete): boolean {
@@ -325,16 +377,20 @@ function isApprovedTmpDelete(command: string, deletion: RecursiveForcedDelete): 
       return false
     }
   }
-  if (!recursive || !forced || tokens.length !== 1) return false
+  // Redirections such as 2>/dev/null are not deletion targets.
+  const targets = tokens.filter((token) => !/^\d*(?:>>?|<|&>)/.test(token))
+  if (!recursive || !forced || targets.length === 0) return false
 
-  const target = tokens[0]
-  const variable = target.match(/^(?:"\$([A-Za-z_][A-Za-z0-9_]*)"|\$([A-Za-z_][A-Za-z0-9_]*))$/)
-  if (variable) {
-    return tmpChildVariableValue(command, deletion.index, variable[1] ?? variable[2]) !== null
-  }
-
-  const literal = target.match(/^(?:"([^"$`\\]+)"|'([^'$`\\]+)'|([^\s"'$`\\]+))$/)
-  return literal !== null && isTmpChildPath(literal[1] ?? literal[2] ?? literal[3])
+  return targets.every((target) => {
+    const variable = target.match(/^(?:"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"|\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?)$/)
+    const name = variable?.[1] ?? variable?.[2]
+    if (name && !PREFIX_VARIABLES[name]) {
+      const value = assignedValue(command, deletion.index, name)
+      return value !== null && isDisposablePath(value)
+    }
+    const normalized = normalizeTarget(target)
+    return normalized !== null && isDisposablePath(normalized)
+  })
 }
 
 function canAutoApproveTmpDeletes(command: string, deletions: RecursiveForcedDelete[]): boolean {
