@@ -196,6 +196,11 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
 <script>
 (function () {
   "use strict";
+  // A soft page swap runs this script again on the new body. Every window and document listener
+  // carries this run's signal, so the swap removes the old run's listeners before it starts.
+  if (window.__cmLife) window.__cmLife.abort();
+  const LIFE = window.__cmLife = new AbortController();
+  const ON = { signal: LIFE.signal };
   const DATA = JSON.parse(document.getElementById("code-map-data").textContent);
   const SVG = "http://www.w3.org/2000/svg";
   const $ = (id) => document.getElementById(id);
@@ -402,7 +407,7 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
       viewBox.x = p.x - (p.x - viewBox.x) * k; viewBox.y = p.y - (p.y - viewBox.y) * k; viewBox.w *= k; viewBox.h *= k; setViewBox();
     }, { passive: false });
     $("fit").addEventListener("click", fit);
-    window.addEventListener("resize", fit);
+    window.addEventListener("resize", fit, ON);
   }
 
   // ------------------------------------------------------------ steps
@@ -700,7 +705,7 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
       else if (e.key === "f") fit();
       else if (e.key === "s") setSwapped(!$("main").classList.contains("swapped"));
       else if (e.key === "e") setDetail(document.querySelector(".left").classList.contains("detail-hidden"));
-    });
+    }, ON);
   }
 
   function setupResizer() {

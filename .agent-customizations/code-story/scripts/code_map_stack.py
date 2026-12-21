@@ -224,7 +224,7 @@ def _pending_payload(item: dict, repo: str | None) -> dict:
     return {
         "title": item.get("title", f"MR {item.get('iid')}"),
         "question": "",
-        "summary": "This MR's map is still being written. The page reloads by itself when it is ready.",
+        "summary": "This MR's map is still being written. It appears here by itself when it is ready.",
         "pending": True, "mode": "diff", "repo": repo or "", "repoName": Path(repo).name if repo else "",
         "head": item.get("head"), "base": item.get("base"),
         "layers": [], "nodes": [], "edges": [], "path": [], "files": {}, "generatedAt": "",

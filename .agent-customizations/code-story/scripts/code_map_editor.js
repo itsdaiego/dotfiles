@@ -11,6 +11,8 @@
   const CM = window.__codeMap;
   if (!CM) return;
   const { DATA, state, el } = CM;
+  const LIFE = window.__cmLife;
+  const ON = { signal: LIFE.signal };
   const BRIDGE = window.__CODE_MAP_BRIDGE__ || null;
   const FRAMED = window.parent !== window;
   const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -47,7 +49,7 @@
     if (head.scrollWidth > head.clientWidth + 1) head.classList.add("tight");
     if (head.scrollWidth > head.clientWidth + 1) head.classList.add("tighter");
   }
-  window.addEventListener("resize", () => { fitApp(); fitHeader(); window.scrollTo(0, 0); });
+  window.addEventListener("resize", () => { fitApp(); fitHeader(); window.scrollTo(0, 0); }, ON);
   // scrollIntoView can scroll a container that hides its overflow; the app itself never scrolls.
   document.querySelector(".app").addEventListener("scroll", (e) => { e.currentTarget.scrollLeft = 0; e.currentTarget.scrollTop = 0; });
   function browserZoom() { return IS_FIREFOX ? Number((BRIDGE && BRIDGE.browserZoom) || DATA.browserZoom || 1) : 1; }
@@ -336,9 +338,9 @@
     updateBackButtons();
     requestAnimationFrame(drawCaret);
   }
-  document.addEventListener("codemap:drawn", onDrawn);
+  document.addEventListener("codemap:drawn", onDrawn, ON);
   code.addEventListener("scroll", () => { if (!caret.hidden) drawCaret(); }, { passive: true });
-  window.addEventListener("resize", () => { cw = 0; drawCaret(); });
+  window.addEventListener("resize", () => { cw = 0; drawCaret(); }, ON);
   code.addEventListener("focus", drawCaret); code.addEventListener("blur", () => setTimeout(drawCaret, 0));
 
   // ------------------------------------------------------------ mouse: cursor and Cmd-click
@@ -366,7 +368,7 @@
   });
   function clearLink() { linkKey = false; code.classList.remove("cm-linking"); setHighlight("cm-link", null); }
   code.addEventListener("mouseleave", clearLink);
-  document.addEventListener("keyup", (e) => { if (e.key === "Meta" || e.key === "Control") clearLink(); });
+  document.addEventListener("keyup", (e) => { if (e.key === "Meta" || e.key === "Control") clearLink(); }, ON);
 
   // ------------------------------------------------------------ go to definition
   function definitionPatterns(name) {
@@ -621,7 +623,7 @@
     if (e.key === "/" && !primary) { stop(); openBar("/"); return; }
     if ((e.key === "n" || e.key === "N") && search.q && !primary) { stop(); jumpMatch(e.key === "n" ? 1 : -1); return; }
     if (e.key === "Escape" && search.q) { stop(); search.q = ""; computeMatches(); setHighlight("cm-search-current", null); }
-  }, true);
+  }, { capture: true, signal: LIFE.signal });
   $("cm-vim").addEventListener("click", () => { setVim(!vim.on); if (vim.on) { code.focus(); toast("Vim keys on. Click the code, then use hjkl, w b e, gg G, / n N, gd, Ctrl-o, v V y, :123."); } });
 
   // ------------------------------------------------------------ Cmd+K finder
@@ -650,7 +652,7 @@
   }
   async function defaultItems() {
     const items = [], seen = new Set();
-    if (STACK) STACK.items.forEach((it, i) => { if (i !== STACK.index) items.push({ key: `!${it.iid} ${it.title}`, label: `!${it.iid} ${it.title}`, detail: `MR ${i + 1} of ${STACK.items.length}`, kind: "MR", run: () => { location.href = stackHref(it); } }); });
+    if (STACK) STACK.items.forEach((it, i) => { if (i !== STACK.index) items.push({ key: `!${it.iid} ${it.title}`, label: `!${it.iid} ${it.title}`, detail: `MR ${i + 1} of ${STACK.items.length}`, kind: "MR", run: () => softLoad(stackHref(it), { push: true }) }); });
     for (const n of DATA.nodes) items.push({ key: `${n.label} ${n.file}`, label: n.label, detail: `${n.file}:${n.lines[0]}-${n.lines[1]}`, kind: "box", run: () => CM.selectNode(n.id) });
     for (const path of Object.keys(DATA.files)) { seen.add(path); items.push({ key: path, path, kind: "map", run: () => openAt(path, null) }); }
     for (const path of await loadRepoFiles()) if (!seen.has(path)) items.push({ key: path, path, kind: "", run: () => openAt(path, null) });
@@ -764,7 +766,7 @@
       askBtn.style.left = Math.min(v.w - 120, r.right / scale + 6) + "px";
       askBtn.style.top = Math.min(v.h - 40, r.bottom / scale + 6) + "px";
     }, 120);
-  });
+  }, ON);
   document.getElementById("graph").addEventListener("contextmenu", (e) => {
     const g = e.target.closest(".node"); if (!g) return;
     e.preventDefault(); const n = CM.byId.get(g.dataset.id); if (n) openChat(nodeContext(n), { left: e.clientX, top: e.clientY, right: e.clientX, bottom: e.clientY });
@@ -781,6 +783,9 @@
     return tail.length ? tail.sort((a, b) => a.length - b.length)[0] : (BRIDGE ? p : null);
   }
   async function openReference(ref) {
+    // A chat window kept through a soft page swap still runs this run's code; open in the live page.
+    const live = window.__cmEditor;
+    if (LIFE.signal.aborted && live && live.openReference !== openReference) return live.openReference(ref);
     const m = /^(.+?)(?::(\d+)(?:-(\d+))?)?$/.exec(ref); if (!m) return;
     await loadRepoFiles();
     const path = resolvePath(m[1]);
@@ -1045,10 +1050,46 @@
   function stackHref(item) {
     return BRIDGE ? `/${item.dir}/?t=${encodeURIComponent(BRIDGE.token)}` : `../${item.dir}/index.html`;
   }
+  // Soft page swap: fetch the page and replace the body in place, so moving between MRs or picking
+  // up a re-rendered map never reloads the window. Open Ask Pi chats move over to the new page.
+  let swapping = false;
+  async function softLoad(url, opts) {
+    opts = opts || {};
+    if (!BRIDGE || !window.DOMParser) { location.href = url; return; }
+    if (swapping) return;
+    swapping = true;
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+      if (!doc.getElementById("code-map-data")) throw new Error("not a code map");
+      const target = new URL(url, location.href);
+      const body = document.importNode(doc.body, true);
+      // Scripts from DOMParser never run; swap in fresh copies after the new body is in place.
+      const pending = [...body.querySelectorAll("script")].filter((x) => !x.type || x.type === "text/javascript").map((x) => {
+        const mark = document.createComment("cm-script"); x.replaceWith(mark); return { mark, text: x.textContent };
+      });
+      const kept = [...document.querySelectorAll(".cm-chat")];
+      if (opts.push) history.pushState({ codeMap: true }, "", target.pathname + target.search);
+      LIFE.abort();
+      document.body.replaceWith(body);
+      kept.forEach((c) => body.appendChild(c));
+      document.title = doc.title || document.title;
+      for (const p of pending) { const x = document.createElement("script"); x.textContent = p.text; p.mark.replaceWith(x); }
+      if (window.__cmEditor && window.__cmEditor.toast && opts.message) window.__cmEditor.toast(opts.message);
+    } catch (err) {
+      location.href = url;
+    } finally {
+      swapping = false;
+    }
+  }
+  window.addEventListener("popstate", () => {
+    if (STACK && BRIDGE && !location.pathname.startsWith(`/${BRIDGE.page}/`)) softLoad(location.pathname + location.search);
+  }, ON);
   function goStack(delta) {
     if (!STACK) return;
     const next = STACK.items[STACK.index + delta];
-    if (next) location.href = stackHref(next); else toast(delta < 0 ? "This is the first MR of the stack." : "This is the last MR of the stack.");
+    if (next) softLoad(stackHref(next), { push: true }); else toast(delta < 0 ? "This is the first MR of the stack." : "This is the last MR of the stack.");
   }
   function stateChips(parent, item) {
     const chip = (cls, text, title) => { const c = el("span", "chip " + cls, text); if (title) c.title = title; parent.appendChild(c); };
@@ -1057,31 +1098,52 @@
     if (item.pipeline) chip(item.pipeline === "success" ? "ok" : item.pipeline === "failed" ? "bad" : "muted", "CI " + item.pipeline);
     if (item.open_threads) chip("warn", `${item.open_threads} open thread${item.open_threads === 1 ? "" : "s"}`);
     if (item.ready === false) chip("pending", "map being written");
+    if (item.risk && item.risk.pending) chip("pending", "risk \u2026", "The risk check is still running. Its result appears here when it is done.");
+    else if (item.risk) {
+      const level = String(item.risk.level || "unknown").toLowerCase();
+      const tip = [item.risk.attention, item.risk.jev ? `TypeSafe Jev: ${item.risk.jev}` : "", item.risk.reason].filter(Boolean).join("\n");
+      chip(level === "low" ? "ok" : level === "medium" ? "warn" : "bad", `risk ${level}`, tip);
+    }
   }
-  // Live stack: while some maps are still being written, ask the server every few seconds.
-  // The list marks MRs as their maps land, and a waiting page reloads itself when its map is ready.
+  function sameRisk(a, b) { return JSON.stringify(a || null) === JSON.stringify(b || null); }
+  // Live stack: ask the server every few seconds while maps or risk checks are still running, and
+  // every ten seconds after that. The bar marks MRs as their maps and risk land. When this page's
+  // map is ready or re-rendered, the page swaps itself in place.
   function pollStack() {
     if (!STACK || !BRIDGE) return;
-    const tick = () => api("/api/stack").then((data) => {
-      const byDir = new Map(data.items.map((i) => [i.dir, i]));
-      let changed = false;
-      STACK.items.forEach((it) => {
-        const now = byDir.get(it.dir);
-        if (!now) return;
-        if (now.ready !== it.ready) { it.ready = now.ready; changed = true; }
-        if (now.summary && now.summary !== it.summary) { it.summary = now.summary; changed = true; }
-      });
-      const mine = STACK.items[STACK.index];
-      if (DATA.pending && mine.ready) { toast("This MR's map is ready. Loading it."); setTimeout(() => location.reload(), 600); return; }
-      if (changed) {
-        const ready = STACK.items.filter((i) => i.ready !== false).length;
-        toast(`${ready} of ${STACK.items.length} maps ready.`);
-        const bar = document.querySelector(".cm-stack"); if (bar) bar.remove();
-        setupStack();
-      }
-      if (STACK.items.some((i) => i.ready === false)) setTimeout(tick, 3000);
-    }).catch(() => setTimeout(tick, 6000));
-    if (STACK.items.some((i) => i.ready === false)) setTimeout(tick, 1500);
+    let version = null;
+    const busy = () => STACK.items.some((i) => i.ready === false || (i.risk && i.risk.pending));
+    const later = (ms) => { if (!LIFE.signal.aborted) setTimeout(tick, ms); };
+    const tick = () => {
+      if (LIFE.signal.aborted) return;
+      api("/api/stack").then((data) => {
+        if (LIFE.signal.aborted) return;
+        const byDir = new Map(data.items.map((i) => [i.dir, i]));
+        let changed = false, landed = 0, risked = [];
+        STACK.items.forEach((it) => {
+          const now = byDir.get(it.dir);
+          if (!now) return;
+          if (now.ready !== it.ready) { it.ready = now.ready; changed = true; if (now.ready) landed++; }
+          if (now.summary && now.summary !== it.summary) { it.summary = now.summary; changed = true; }
+          if (!sameRisk(now.risk, it.risk)) { it.risk = now.risk; changed = true; if (now.risk && !now.risk.pending) risked.push(`!${it.iid} ${now.risk.level}`); }
+        });
+        const mine = STACK.items[STACK.index], mineNow = byDir.get(mine.dir);
+        if (DATA.pending && mine.ready) { softLoad(location.pathname + location.search, { message: "This MR's map is ready." }); return; }
+        if (mineNow && mine.ready) {
+          if (version === null) version = mineNow.version;
+          else if (mineNow.version !== version) { softLoad(location.pathname + location.search + location.hash, { message: "This map was updated." }); return; }
+        }
+        if (changed) {
+          const ready = STACK.items.filter((i) => i.ready !== false).length;
+          if (risked.length) toast(`Risk: ${risked.join(", ")}`);
+          else if (landed) toast(`${ready} of ${STACK.items.length} maps ready.`);
+          const bar = document.querySelector(".cm-stack"); if (bar) bar.remove();
+          setupStack();
+        }
+        later(busy() ? 3000 : 10000);
+      }).catch(() => later(6000));
+    };
+    later(DATA.pending ? 1500 : 200);
   }
   function showPending() {
     if (!DATA.pending) return;
@@ -1117,11 +1179,16 @@
       list = el("div", "cm-stacklist");
       STACK.items.forEach((it, i) => {
         const row = el("a", "row" + (i === STACK.index ? " on" : "")); row.href = stackHref(it);
+        row.onclick = (ev) => {
+          if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+          ev.preventDefault(); if (list) { list.remove(); list = null; } softLoad(row.href, { push: true });
+        };
         row.appendChild(el("span", "num", String(i + 1)));
         row.appendChild(el("span", "iid", "!" + it.iid));
         const text = el("span", "text");
         text.appendChild(el("span", "t", it.title));
         if (it.summary) text.appendChild(el("span", "s", it.summary));
+        if (it.risk && it.risk.reason) text.appendChild(el("span", "s", `Risk: ${it.risk.reason}`));
         if (it.parent && STACK.items[i - 1] && it.parent !== STACK.items[i - 1].iid) text.appendChild(el("span", "s", `stacked on !${it.parent}`));
         if (it.ready === false) row.classList.add("pending");
         row.appendChild(text);
@@ -1148,12 +1215,13 @@
     const t = e.target;
     if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable || overlay) return;
     if (e.key === "<" || e.key === ">") { e.preventDefault(); e.stopImmediatePropagation(); goStack(e.key === "<" ? -1 : 1); }
-  }, true);
+  }, { capture: true, signal: LIFE.signal });
 
   setupStack();
   setupPrefs();
   showPending();
   pollStack();
+  window.__cmEditor = { openReference, toast };
   // The first file was drawn before this script ran, so sync the cursor with it now.
   if (state.file) onDrawn();
 })();
