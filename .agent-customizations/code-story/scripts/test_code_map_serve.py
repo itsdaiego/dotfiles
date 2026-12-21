@@ -369,7 +369,7 @@ class PrefsServerTests(ServerCase):
         self.assertEqual(status, 403)
 
 
-class StackServerTests(unittest.TestCase):
+class StackServerCase(unittest.TestCase):
     """A served stack folder: one page per MR, each reading the repository at its own commit."""
 
     def setUp(self) -> None:
@@ -413,6 +413,8 @@ class StackServerTests(unittest.TestCase):
         conn.close()
         return resp.status, resp.getheader("Location"), body
 
+
+class StackServerTests(StackServerCase):
     def test_the_root_goes_to_the_first_mr(self) -> None:
         status, location, _ = self.get("/?t=tok")
         self.assertEqual(status, 302)
@@ -459,6 +461,32 @@ class CliTests(unittest.TestCase):
     def test_code_map_has_a_serve_command(self) -> None:
         parser_help = code_map.build_parser().format_help()
         self.assertIn("serve", parser_help)
+
+    def test_code_map_has_a_background_risk_command_and_serve_can_start_it(self) -> None:
+        args = code_map.build_parser().parse_args(["risk-stack", "m.json", "--detach", "--jobs", "2"])
+        self.assertEqual((args.manifest, args.detach, args.jobs), ("m.json", True, 2))
+        self.assertTrue(code_map.build_parser().parse_args(["serve", "out", "--risk"]).risk)
+
+
+class RiskJobTriggerTests(StackServerCase):
+    def started(self, ready: list[bool]) -> list[list[str]]:
+        data = json.loads((self.dir / "stack.json").read_text())
+        for item, flag in zip(data["items"], ready):
+            item["ready"] = flag
+        data["manifest"] = str(self.dir / "manifest.json")
+        (self.dir / "stack.json").write_text(json.dumps(data))
+        calls: list[list[str]] = []
+        self.server.risk_job = True
+        self.server.maybe_start_risk(start=lambda argv, log: calls.append(argv) or 1)
+        self.server.maybe_start_risk(start=lambda argv, log: calls.append(argv) or 1)
+        return calls
+
+    def test_the_risk_job_starts_once_when_every_page_is_ready(self) -> None:
+        calls = self.started([True, True])
+        self.assertEqual(calls, [["risk-stack", str(self.dir / "manifest.json")]])
+
+    def test_the_risk_job_waits_for_pages_still_being_written(self) -> None:
+        self.assertEqual(self.started([True, False]), [])
 
 
 if __name__ == "__main__":

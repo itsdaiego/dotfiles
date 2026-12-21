@@ -895,6 +895,8 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free port)")
     sv.add_argument("--no-open", action="store_true", help="do not open the browser")
     sv.add_argument("--idle-minutes", type=int, default=120)
+    sv.add_argument("--risk", action="store_true",
+                    help="for a stack: start the background risk job once every MR page is ready")
     ls = sub.add_parser("mrs", help="list MRs that match, across every page of GitLab results")
     ls.add_argument("--project", required=True, help="GitLab project path, such as group/repo")
     ls.add_argument("--state", default="opened", choices=["opened", "merged", "closed", "locked", "all"])
@@ -915,6 +917,13 @@ def build_parser() -> argparse.ArgumentParser:
     rs.add_argument("--themes-dir")
     rs.add_argument("--allow-pending", action="store_true",
                     help="render a 'being written' page for MRs whose spec is not ready, instead of stopping")
+    rk = sub.add_parser("risk-stack", help="assess each MR of a stack manifest and write its risk for the open pages")
+    rk.add_argument("manifest")
+    rk.add_argument("--jobs", type=int, default=4, help="MRs assessed at once")
+    rk.add_argument("--force", action="store_true", help="assess MRs that already have a result too")
+    rk.add_argument("--repo", help="checkout to read when an MR's spec names none")
+    rk.add_argument("--graph", help="graphify graph.json for the blast radius (default: the Butler intake graph)")
+    rk.add_argument("--detach", action="store_true", help="run in the background and return at once")
     ds = sub.add_parser("dossier", help="write one file with an MR's diff stat, diff, and numbered changed files")
     ds.add_argument("--repo", required=True)
     ds.add_argument("--base", required=True)
@@ -952,8 +961,27 @@ def main(argv: list[str] | None = None) -> int:
         from code_map_serve import serve
 
         return serve(
-            Path(args.html), args.profile, args.port, not args.no_open, args.idle_minutes, args.model, args.thinking
+            Path(args.html), args.profile, args.port, not args.no_open, args.idle_minutes, args.model, args.thinking,
+            risk=args.risk,
         )
+    if args.command == "risk-stack":
+        import code_map_risk
+
+        if args.detach:
+            argv = ["risk-stack", args.manifest, "--jobs", str(args.jobs)]
+            argv += ["--force"] if args.force else []
+            argv += ["--repo", args.repo] if args.repo else []
+            argv += ["--graph", args.graph] if args.graph else []
+            log = Path(args.manifest).resolve().parent / "risk-job.log"
+            print(f"Risk job started (pid {code_map_risk.detach(argv, log)}); log: {log}")
+            return 0
+        runner = code_map_risk.ScriptRunner(Path(args.graph)) if args.graph else None
+        done = code_map_risk.run_stack(
+            Path(args.manifest), runner=runner, jobs=args.jobs, force=args.force,
+            repo=Path(args.repo) if args.repo else None,
+        )
+        print(f"Assessed {len(done)} MR(s): {', '.join(f'!{iid}' for iid in done) or 'none needed'}")
+        return 0
     if args.command == "dossier":
         import code_map_stack
 

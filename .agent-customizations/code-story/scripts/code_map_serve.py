@@ -398,6 +398,24 @@ class CodeMapServer(ThreadingHTTPServer):
             out[f"mr-{item['iid']}"] = spec.stat().st_mtime if spec.is_file() else None
         return out
 
+    # Set by `serve --risk`: start the background risk job once every MR page has its map.
+    risk_job = False
+    _risk_started = False
+
+    def maybe_start_risk(self, start: Any = None) -> bool:
+        """Start the stack's background risk job once, after every page is ready. Returns whether it started."""
+        import code_map_risk
+
+        if not self.risk_job or self._risk_started or not self.is_stack:
+            return False
+        state = json.loads((self.target / "stack.json").read_text())
+        manifest = state.get("manifest")
+        if not manifest or not code_map_risk.stack_ready(state):
+            return False
+        self._risk_started = True
+        (start or code_map_risk.detach)(["risk-stack", manifest], self.target / "risk-job.log")
+        return True
+
     def watch_stack(self, interval: float = 2.0, render_options: dict | None = None) -> None:
         """Re-render MR pages as their specs land, so an open stack fills in while maps are written.
 
@@ -414,6 +432,7 @@ class CodeMapServer(ThreadingHTTPServer):
                     for name in changed:
                         self.pages[name] = Page(name, self.target / name / "index.html")
                     seen = now
+                self.maybe_start_risk()
             except (OSError, ValueError):
                 pass
             time.sleep(interval)
@@ -687,12 +706,13 @@ def make_server(
 
 def serve(
     html_path: Path, profile: str | None, port: int, open_browser: bool, idle_minutes: int,
-    model: str = DEFAULT_MODEL, thinking: str = DEFAULT_THINKING,
+    model: str = DEFAULT_MODEL, thinking: str = DEFAULT_THINKING, risk: bool = False,
 ) -> int:
     server = make_server(
         html_path, profile=profile, port=port, pi_bin=os.environ.get("CODE_MAP_PI_BIN", "pi"),
         model=model, thinking=thinking,
     )
+    server.risk_job = risk
     if server.is_stack:
         print(f"Serving a stack of {len(server.order)} MRs. Pages fill in as their specs land.", flush=True)
         threading.Thread(target=server.watch_stack, daemon=True).start()
