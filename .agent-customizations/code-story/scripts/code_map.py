@@ -15,6 +15,7 @@ Commands:
   scan   REPO [--under DIR]   print a file-level import graph as JSON
   themes                      list the available theme slugs
   serve  [HTML|DIR]          list a map on this machine's code map hub (port 7770) with Ask Pi chat windows
+  hub    install|uninstall|status  keep the hub running from login with a launchd agent
   mrs    --project P [filters] list matching MRs, following every page of results
   stack  --project P --mr N    find the stacked MRs around one MR (or --mrs 1,2,3 in a given order)
   render-stack MANIFEST --out-dir DIR  render one map per MR, linked as a stack
@@ -1007,6 +1008,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the group the hub's home page lists this map under (default: the stack or repository)")
     sv.add_argument("--link", action="append", default=[],
                     help="a link the home page shows with this map, such as its MR; repeat for more")
+    hb = sub.add_parser("hub", help="install, remove, or check the login agent that keeps the code map hub running")
+    hb.add_argument("action", choices=["install", "uninstall", "status"])
+    hb.add_argument("--port", type=int, default=0, help="the hub's port (default: CODE_MAP_PORT, or 7770)")
     ls = sub.add_parser("mrs", help="list MRs that match, across every page of GitLab results")
     ls.add_argument("--project", required=True, help="GitLab project path, such as group/repo")
     ls.add_argument("--state", default="opened", choices=["opened", "merged", "closed", "locked", "all"])
@@ -1075,6 +1079,10 @@ def main(argv: list[str] | None = None) -> int:
             args.model, args.thinking, risk=args.risk, foreground=args.foreground,
             feature=args.feature, links=args.link,
         )
+    if args.command == "hub":
+        from code_map_serve import hub_command, hub_port
+
+        return hub_command(args.action, args.port or hub_port())
     if args.command == "risk-stack":
         import code_map_risk
 

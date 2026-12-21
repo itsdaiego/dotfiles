@@ -817,6 +817,22 @@ class HubPortTests(unittest.TestCase):
             self.assertIsNotNone(code_map_serve.port_holder(port))
         self.assertIsNone(code_map_serve.port_holder(port))
 
+    def test_the_login_agent_runs_the_hub_in_the_foreground_on_its_port(self) -> None:
+        plist = code_map_serve.hub_plist(Path("/x/code_map.py"), "/usr/bin/python3", 7770, "/bin", Path("/l.log"))
+        self.assertEqual(plist["ProgramArguments"],
+                         ["/usr/bin/python3", "/x/code_map.py", "serve", "--foreground", "--no-open", "--port", "7770"])
+        self.assertTrue(plist["RunAtLoad"])
+        # A hub that already answers makes serve exit 0; launchd restarts only a hub that failed.
+        self.assertEqual(plist["KeepAlive"], {"SuccessfulExit": False})
+        self.assertEqual(plist["EnvironmentVariables"]["PATH"], "/bin")
+
+    def test_the_login_agent_refuses_code_from_a_temporary_worktree(self) -> None:
+        with self.assertRaises(ValueError):
+            code_map_serve.hub_install(Path("/private/tmp/worktrees/dotfiles/x/code_map.py"), 7770)
+
+    def test_code_map_has_a_hub_command(self) -> None:
+        self.assertEqual(code_map.build_parser().parse_args(["hub", "status"]).action, "status")
+
     def test_the_archive_lives_outside_tmp_unless_overridden(self) -> None:
         self.assertEqual(code_map_serve.archive_root({}), Path.home() / ".local" / "share" / "code-maps")
         self.assertEqual(code_map_serve.archive_root({"CODE_MAP_ARCHIVE": "/x"}), Path("/x"))
