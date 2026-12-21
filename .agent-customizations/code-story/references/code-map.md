@@ -12,8 +12,9 @@ python3 "$M" render <spec.json> --out <dir>/index.html
 python3 "$M" serve <dir>/index.html                # open it with live Ask Pi chats and whole-repo navigation
 python3 "$M" mrs --project group/repo --search "text"        # list matching MRs, every page
 python3 "$M" stack --project group/repo --mr 30806           # find the whole stack around one MR
-python3 "$M" render-stack <manifest.json> --out-dir <dir>    # one map per MR, linked as a stack
-python3 "$M" serve <dir>                                     # serve a stack folder
+python3 "$M" render-stack <manifest.json> --out-dir <dir> --allow-pending   # one map per MR; unfinished ones show "being written"
+python3 "$M" dossier --repo <repo> --base <sha> --head <sha> --out <file>    # one file with an MR's diff and numbered files
+python3 "$M" serve <dir>                                     # serve a stack folder; pages fill in as specs land
 python3 "$M" themes                                # list theme slugs
 ```
 
