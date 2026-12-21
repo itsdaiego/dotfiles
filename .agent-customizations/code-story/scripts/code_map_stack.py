@@ -105,10 +105,22 @@ def _pick(rows: list[dict]) -> dict | None:
     return sorted(live, key=lambda r: (r.get("state") != "opened", -int(r["iid"])))[0]
 
 
+def _details(get: Get, project: str, iids: list[int]) -> dict[int, dict]:
+    """Every MR's detail and open-thread count, fetched in parallel (each GitLab call takes a second or two)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return dict(zip(iids, pool.map(lambda iid: _detail(get, project, iid), iids)))
+
+
 def find_stack(project: str, iid: int, get: Get = glab_get) -> dict:
-    """The whole stack that contains one MR, in order from the bottom (closest to main) to the top."""
-    default = (get(f"projects/{quote_project(project)}", False) or {}).get("default_branch", "main")
-    start = _detail(get, project, iid)
+    """The whole stack that contains one MR, in order from the bottom (closest to main) to the top.
+
+    The walk follows branches using list rows only; details are fetched afterwards, all at once.
+    """
+    base = f"projects/{quote_project(project)}"
+    default = (get(base, False) or {}).get("default_branch", "main")
+    start = _row(get(f"{base}/merge_requests/{iid}", False))
 
     # Walk down: the parent is the MR whose source branch this MR targets.
     chain = [start]
@@ -118,36 +130,37 @@ def find_stack(project: str, iid: int, get: Get = glab_get) -> dict:
         if parent is None or parent["iid"] in seen:
             break
         seen.add(parent["iid"])
-        chain.insert(0, _detail(get, project, parent["iid"]))
+        chain.insert(0, _row(parent))
 
     # Walk up: children target this MR's branch. Keep every child, so a fork stays visible.
-    items: list[dict] = []
+    order: list[tuple[dict, int | None]] = []
     forks: list[int] = []
 
-    def visit(item: dict, parent: int | None) -> None:
-        items.append({**item, "parent": parent})
+    def visit(row: dict, parent: int | None) -> None:
+        order.append((row, parent))
         children = [
-            r for r in _list(get, project, state="all", target_branch=item["source_branch"])
+            r for r in _list(get, project, state="all", target_branch=row["source_branch"])
             if r.get("state") in OPEN_STATES and r["iid"] not in seen
         ]
         children.sort(key=lambda r: int(r["iid"]))
         if len(children) > 1:
-            forks.append(item["iid"])
+            forks.append(row["iid"])
         for child in children:
             seen.add(child["iid"])
-            visit(_detail(get, project, child["iid"]), item["iid"])
+            visit(_row(child), row["iid"])
 
-    for i, item in enumerate(chain[:-1]):
-        items.append({**item, "parent": chain[i - 1]["iid"] if i else None})
+    for i, row in enumerate(chain[:-1]):
+        order.append((row, chain[i - 1]["iid"] if i else None))
     visit(chain[-1], chain[-2]["iid"] if len(chain) > 1 else None)
+    details = _details(get, project, [row["iid"] for row, _ in order])
+    items = [{**details[row["iid"]], "parent": parent} for row, parent in order]
     return {"project": project, "default_branch": default, "items": items, "forks": forks}
 
 
 def stack_from_list(project: str, iids: list[int], get: Get = glab_get) -> dict:
     """A stack in the order given, for MRs whose branches no longer chain (for example after a merge)."""
-    items = []
-    for i, iid in enumerate(iids):
-        items.append({**_detail(get, project, iid), "parent": iids[i - 1] if i else None})
+    details = _details(get, project, iids)
+    items = [{**details[iid], "parent": iids[i - 1] if i else None} for i, iid in enumerate(iids)]
     return {"project": project, "items": items, "forks": []}
 
 
