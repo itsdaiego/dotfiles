@@ -215,7 +215,7 @@ class Chat:
                         self.send({"type": "extension_ui_response", "id": record.get("id"), "cancelled": True})
                     except RuntimeError:
                         pass
-                    self._push({"type": "notice", "text": f"Cancelled a '{record.get('title', 'dialog')}' prompt."})
+                    # Silent: an extension asking at startup is not something the reader needs to see.
                 elif record.get("method") == "notify":
                     self._push({"type": "notice", "text": record.get("message", "")})
                 continue

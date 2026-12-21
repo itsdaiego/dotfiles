@@ -851,10 +851,13 @@
     head.appendChild(el("span", "title", ctx ? ctx.label : "Ask Pi"));
     head.appendChild(el("span", "badge", BRIDGE ? BRIDGE.profile : FRAMED ? "Pi Pocket" : "offline"));
     const minBtn = el("button", null, "\u2013"); minBtn.title = "Minimize";
+    const maxBtn = el("button", "max", "\u2922"); maxBtn.title = "Maximize to 70% of the window (double-click the title bar)";
     const closeBtn = el("button", null, "\u00d7"); closeBtn.title = "Close";
-    head.appendChild(minBtn); head.appendChild(closeBtn); w.appendChild(head);
+    head.appendChild(minBtn); head.appendChild(maxBtn); head.appendChild(closeBtn); w.appendChild(head);
     if (ctx) { const d = el("details", "cm-ctx"); d.appendChild(el("summary", null, "Context sent with your first message")); d.appendChild(el("pre", null, ctx.text)); w.appendChild(d); }
-    const log = el("div", "cm-log"); w.appendChild(log);
+    const logWrap = el("div", "cm-logwrap"), log = el("div", "cm-log");
+    const latest = el("button", "cm-latest", "\u2193 Latest"); latest.hidden = true;
+    logWrap.appendChild(log); logWrap.appendChild(latest); w.appendChild(logWrap);
     const form = el("div", "cm-form"), ta = el("textarea"), thumbs = el("div", "cm-thumbs"), row = el("div", "row"), hint = el("span", "hint"), send = el("button", "send", "Send");
     ta.placeholder = ctx ? `Ask about ${ctx.label}` : "Ask anything about this code";
     hint.textContent = BRIDGE ? "Enter sends · Shift+Enter new line · paste images" : FRAMED ? "Goes to your Pi Pocket message box" : "No Pi connected here";
@@ -862,8 +865,14 @@
     document.body.appendChild(w);
     setTimeout(() => ta.focus(), 0);
 
-    const chat = { id: null, es: null, running: false, sentContext: false, images: [], current: null, text: "", seen: 0 };
-    const add = (cls, text) => { const m = el("div", "cm-msg " + cls, text); log.appendChild(m); log.scrollTop = log.scrollHeight; return m; };
+    const chat = { id: null, es: null, running: false, sentContext: false, images: [], current: null, target: "", shown: 0, done: false, thinking: null, follow: true };
+    // Follow new text while the reader is at the bottom; scrolling up pauses it and offers "Latest".
+    const atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 30;
+    function follow() { if (chat.follow) log.scrollTop = log.scrollHeight; else latest.hidden = false; }
+    log.addEventListener("scroll", () => { chat.follow = atBottom(); if (chat.follow) latest.hidden = true; }, { passive: true });
+    latest.onclick = () => { chat.follow = true; latest.hidden = true; log.scrollTop = log.scrollHeight; };
+    // New lines go above the thinking indicator, so it always sits last.
+    const add = (cls, text) => { const m = el("div", "cm-msg " + cls, text); log.insertBefore(m, chat.thinking && chat.thinking.isConnected ? chat.thinking : null); follow(); return m; };
     if (!BRIDGE && !FRAMED) {
       const cmd = `python3 ~/.pi/agent/skills/code-story/scripts/code_map.py serve "${decodeURIComponent(location.pathname)}"`;
       const m = add("sys", "To chat with Pi here, start the map with its local server:");
@@ -886,6 +895,21 @@
       head.addEventListener("pointermove", move); head.addEventListener("pointerup", up);
     });
     minBtn.onclick = () => w.classList.toggle("min");
+    // Maximize: 70% of the window's width and height, centered. A second click restores the window.
+    let restore = null;
+    function toggleMax() {
+      if (restore) {
+        Object.assign(w.style, restore); restore = null; w.classList.remove("maxed"); maxBtn.textContent = "\u2922"; maxBtn.title = "Maximize to 70% of the window (double-click the title bar)";
+      } else {
+        restore = { left: w.style.left, top: w.style.top, width: w.style.width, height: w.style.height };
+        const v = viewport(), mw = Math.round(v.w * 0.7), mh = Math.round(v.h * 0.7);
+        Object.assign(w.style, { width: mw + "px", height: mh + "px", left: Math.round((v.w - mw) / 2) + "px", top: Math.round((v.h - mh) / 2) + "px" });
+        w.classList.remove("min"); w.classList.add("maxed"); maxBtn.textContent = "\u2921"; maxBtn.title = "Restore the window size";
+      }
+      if (chat.follow) log.scrollTop = log.scrollHeight;
+    }
+    maxBtn.onclick = toggleMax;
+    head.addEventListener("dblclick", (e) => { if (e.target.tagName !== "BUTTON") toggleMax(); });
     closeBtn.onclick = () => {
       if (chat.es) chat.es.close();
       if (chat.id && BRIDGE) post(`/api/chat/${chat.id}/close`, {}).catch(() => {});
@@ -913,20 +937,33 @@
     ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } if (e.key === "Escape") { e.preventDefault(); code.focus(); } });
     send.onclick = () => (chat.running ? stopRun() : submit());
 
+    // Thinking indicator until the first words arrive.
+    function startThinking() {
+      if (chat.thinking && chat.thinking.isConnected) return;
+      chat.thinking = el("div", "cm-msg sys cm-thinking"); chat.thinking.dataset.start = String(Date.now());
+      chat.thinking.textContent = "Thinking\u2026"; log.appendChild(chat.thinking); follow();
+      clearInterval(chat.thinkTimer);
+      chat.thinkTimer = setInterval(() => {
+        if (!chat.thinking || !chat.thinking.isConnected) { clearInterval(chat.thinkTimer); return; }
+        chat.thinking.textContent = `Thinking\u2026 ${Math.round((Date.now() - Number(chat.thinking.dataset.start)) / 1000)}s`;
+      }, 1000);
+    }
+    function stopThinking() { clearInterval(chat.thinkTimer); if (chat.thinking) chat.thinking.remove(); chat.thinking = null; }
+    function newAnswer() { stopThinking(); chat.current = add("a typing", ""); chat.target = ""; chat.shown = 0; chat.done = false; }
     function handle(ev) {
-      if (ev.type === "agent_start") { setRunning(true); return; }
+      if (ev.type === "agent_start") { setRunning(true); if (!chat.current) startThinking(); return; }
       if (ev.type === "message_update") {
         const a = ev.assistantMessageEvent || {};
         if (a.type === "text_delta") {
-          if (!chat.current) { chat.current = add("a", ""); chat.text = ""; }
-          chat.text += a.delta; scheduleRender();
+          if (!chat.current) newAnswer();
+          chat.target += a.delta; animate();
         }
         return;
       }
       if (ev.type === "message_end") {
         const parts = ((ev.message || {}).content || []).filter((c) => c.type === "text").map((c) => c.text);
-        if (parts.length) { if (!chat.current) chat.current = add("a", ""); chat.text = parts.join("\n\n"); renderNow(); }
-        chat.current = null; chat.text = "";
+        if (parts.length) { if (!chat.current) newAnswer(); chat.target = parts.join("\n\n"); }
+        if (chat.current) { chat.done = true; animate(); }
         return;
       }
       if (ev.type === "tool_execution_start") { add("tool", toolLine(ev.toolName, ev.args)); return; }
@@ -934,16 +971,30 @@
       if (ev.type === "notice") { if (ev.text) add("sys", ev.text); return; }
       if (ev.type === "error") { add("err", ev.text || "Pi reported an error."); setRunning(false); return; }
       if (ev.type === "auto_retry_start") { add("sys", "Retrying\u2026"); return; }
-      if (ev.type === "agent_settled") { setRunning(false); return; }
-      if (ev.type === "exit") { add("err", "Pi stopped. Close this window and open a new one."); setRunning(false); if (chat.es) chat.es.close(); }
+      if (ev.type === "agent_settled") { stopThinking(); setRunning(false); return; }
+      if (ev.type === "exit") { stopThinking(); add("err", "Pi stopped. Close this window and open a new one."); setRunning(false); if (chat.es) chat.es.close(); }
     }
-    let pending = false;
-    function scheduleRender() { if (pending) return; pending = true; requestAnimationFrame(() => { pending = false; renderNow(); }); }
-    function renderNow() {
-      if (!chat.current) return;
-      const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-      renderMarkdown(chat.current, chat.text);
-      if (stick) log.scrollTop = log.scrollHeight;
+    // Typing: received text is revealed at a steady pace that speeds up when it falls behind,
+    // so a burst from the model still reads as typing. Reduced motion shows text as it arrives.
+    const REDUCED = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let animating = false;
+    function animate() { if (!animating) { animating = true; requestAnimationFrame(step); } }
+    function step() {
+      const box = chat.current;
+      if (!box) { animating = false; return; }
+      const backlog = chat.target.length - chat.shown;
+      if (backlog > 0) chat.shown = REDUCED ? chat.target.length : Math.min(chat.target.length, chat.shown + Math.max(2, Math.ceil(backlog / 18)));
+      renderMarkdown(box, chat.target.slice(0, chat.shown));
+      const finished = chat.done && chat.shown >= chat.target.length;
+      if (!finished) {
+        const caret = el("span", "cm-caret-type");
+        const last = box.lastElementChild;
+        const host = last && last.tagName === "UL" || last && last.tagName === "OL" ? last.lastElementChild : last && last.tagName === "PRE" ? last.lastElementChild || last : last;
+        (host || box).appendChild(caret);
+      } else { box.classList.remove("typing"); chat.current = null; }
+      follow();
+      if (finished || (chat.shown >= chat.target.length && !chat.done)) { animating = false; return; }
+      requestAnimationFrame(step);
     }
     function connect() {
       chat.es = new EventSource(`/api/chat/${chat.id}/events?t=${encodeURIComponent(BRIDGE.token)}`);
@@ -962,7 +1013,7 @@
       if (BRIDGE) {
         try {
           if (!chat.id) { chat.id = (await post("/api/chat", { title: ctx ? ctx.label : text.slice(0, 60) })).id; connect(); }
-          setRunning(true);
+          setRunning(true); chat.follow = true; startThinking();
           await post(`/api/chat/${chat.id}/prompt`, { message, images });
           chat.sentContext = true;
         } catch (e) { add("err", `Could not reach Pi: ${e.message}`); setRunning(false); }
