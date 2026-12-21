@@ -1455,6 +1455,86 @@ def hub_alive(port: int, timeout: float = 1.0) -> bool:
         return False
 
 
+HUB_LABEL = "com.daiego.code-map-hub"
+
+
+def _hub_plist_path() -> Path:
+    return Path.home() / "Library" / "LaunchAgents" / f"{HUB_LABEL}.plist"
+
+
+def hub_plist(script: Path, python: str, port: int, path_env: str, log: Path) -> dict:
+    """A login agent that starts the hub at login, so the home page answers before any session runs serve."""
+    return {
+        "Label": HUB_LABEL,
+        "ProgramArguments": [python, str(script), "serve", "--foreground", "--no-open", "--port", str(port)],
+        "EnvironmentVariables": {"PATH": path_env},
+        "RunAtLoad": True,
+        "KeepAlive": {"SuccessfulExit": False},
+        "ThrottleInterval": 30,
+        "StandardOutPath": str(log),
+        "StandardErrorPath": str(log),
+    }
+
+
+def hub_install(script: Path, port: int) -> Path:
+    """Write and load the login agent. The agent runs this script, so it must not live in a temporary worktree."""
+    import plistlib
+
+    script = Path(script).resolve()
+    if any(script.is_relative_to(folder) for folder in (Path("/tmp"), Path("/private/tmp"))):
+        raise ValueError(f"{script} is in a temporary folder; install the hub from the primary checkout")
+    if hub_alive(port):
+        # Hand the port to the agent: stop the hub that a session started.
+        holder = subprocess.run(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"],
+                                capture_output=True, text=True).stdout.split()
+        for pid in holder:
+            subprocess.run(["kill", pid], check=False)
+        deadline = time.time() + 5
+        while hub_alive(port, timeout=0.3) and time.time() < deadline:
+            time.sleep(0.2)
+    log = registry_path().parent / "hub.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    plist_path = _hub_plist_path()
+    plist_path.parent.mkdir(parents=True, exist_ok=True)
+    with plist_path.open("wb") as out:
+        plistlib.dump(hub_plist(script, sys.executable, port, os.environ.get("PATH", "/usr/bin:/bin"), log), out)
+    domain = f"gui/{os.getuid()}"
+    subprocess.run(["launchctl", "bootout", domain, str(plist_path)], capture_output=True)
+    subprocess.run(["launchctl", "bootstrap", domain, str(plist_path)], check=True)
+    return plist_path
+
+
+def hub_command(action: str, port: int) -> int:
+    """`code_map.py hub install|uninstall|status`: manage the login agent that keeps the hub running."""
+    plist_path = _hub_plist_path()
+    domain = f"gui/{os.getuid()}"
+    if action == "install":
+        try:
+            hub_install(Path(__file__).resolve().parent / "code_map.py", port)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        deadline = time.time() + 10
+        while not hub_alive(port, timeout=0.5) and time.time() < deadline:
+            time.sleep(0.3)
+        ok = hub_alive(port)
+        print(f"Installed {HUB_LABEL} ({plist_path}). The hub starts at login on http://127.0.0.1:{port}/"
+              + ("" if ok else f" but does not answer yet; see {registry_path().parent / 'hub.log'}"))
+        return 0 if ok else 1
+    if action == "uninstall":
+        subprocess.run(["launchctl", "bootout", domain, str(plist_path)], capture_output=True)
+        plist_path.unlink(missing_ok=True)
+        print(f"Removed {HUB_LABEL}. The hub now starts only when serve runs. Saved maps are kept.")
+        return 0
+    loaded = subprocess.run(["launchctl", "print", f"{domain}/{HUB_LABEL}"], capture_output=True).returncode == 0
+    print(f"login agent: {'loaded' if loaded else 'not installed'} ({plist_path})")
+    print(f"hub on http://127.0.0.1:{port}/: {'answering' if hub_alive(port) else 'not running'}")
+    holder = None if hub_alive(port) else port_holder(port)
+    if holder:
+        print(f"port {port} is taken by {holder}")
+    return 0
+
+
 def _start_hub_in_background(port: int, idle_minutes: int, log: Path) -> bool:
     """Start the hub as its own process, so it outlives the session that asked for it."""
     log.parent.mkdir(parents=True, exist_ok=True)
