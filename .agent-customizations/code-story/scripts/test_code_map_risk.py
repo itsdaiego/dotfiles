@@ -110,6 +110,29 @@ class RunStackTests(unittest.TestCase):
         self.assertIn("git exploded", result["reason"])
 
 
+class JevRetryTests(unittest.TestCase):
+    def test_an_oversized_request_is_retried_with_a_shorter_diff(self) -> None:
+        sizes: list[int] = []
+
+        def fake_run(cmd, **_kwargs):
+            sizes.append(len(json.loads(Path(cmd[-1]).read_text())["diff"]))
+            answer = {"available": False, "reason": "TypeSafe returned HTTP 400."} if len(sizes) == 1 else {
+                "available": True, "risk": "medium", "confidence": 0.7}
+            return type("P", (), {"stdout": json.dumps(answer), "stderr": ""})()
+
+        runner = risk.ScriptRunner.__new__(risk.ScriptRunner)
+        runner.scripts = Path("/nowhere")
+        original_git, original_run = risk._git, risk.subprocess.run
+        risk._git = lambda *_args: "x" * 150_000
+        risk.subprocess.run = fake_run
+        try:
+            answer = runner._jev({"base": "a", "head": "b"}, Path("."), [], 10, "", [])
+        finally:
+            risk._git, risk.subprocess.run = original_git, original_run
+        self.assertEqual(answer["risk"], "medium")
+        self.assertGreater(sizes[0], sizes[1])
+
+
 class StackReadyTests(unittest.TestCase):
     def test_the_job_waits_until_every_page_is_ready(self) -> None:
         self.assertFalse(risk.stack_ready({"items": [{"ready": True}, {"ready": False}]}))

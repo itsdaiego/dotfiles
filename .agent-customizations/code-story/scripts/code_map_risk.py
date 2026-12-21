@@ -252,28 +252,35 @@ class ScriptRunner:
             "pipeline": item.get("pipeline"),
             "blast_radius": blast,
             "omitted": "Generated files and lockfiles are left out of the diff.",
-            "diff": diff[:_DIFF_LIMIT],
-            "diff_truncated": len(diff) > _DIFF_LIMIT,
         }
+        answer: dict = {"available": False, "reason": "not asked"}
+        # A network failure gets one retry at the same size; an oversized request (HTTP 400) a shorter diff.
+        for limit in (_DIFF_LIMIT, _DIFF_LIMIT, _DIFF_LIMIT // 3):
+            answer = self._ask_jev({**evidence, "diff": diff[:limit], "diff_truncated": len(diff) > limit})
+            reason_text = str(answer.get("reason", ""))
+            if answer.get("available"):
+                return answer
+            if "HTTP 400" in reason_text and limit == _DIFF_LIMIT and len(diff) > _DIFF_LIMIT // 3:
+                return self._ask_jev({**evidence, "diff": diff[: _DIFF_LIMIT // 3], "diff_truncated": True})
+            if "request failed" not in reason_text:
+                return answer
+        return answer
+
+    def _ask_jev(self, evidence: dict) -> dict:
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
             json.dump(evidence, handle)
             path = handle.name
         try:
-            # One retry: a TLS or network hiccup is the usual reason Jev gives no answer.
-            for _ in range(2):
-                proc = subprocess.run(
-                    [sys.executable, "-I", str(self.scripts / "typesafe_risk.py"), path],
-                    capture_output=True, text=True, check=False, timeout=180,
-                )
-                try:
-                    answer = json.loads(proc.stdout)
-                except ValueError:
-                    answer = {"available": False, "reason": (proc.stderr or "no output").strip()[-200:]}
-                if answer.get("available") or "request failed" not in str(answer.get("reason", "")):
-                    return answer
-            return answer
+            proc = subprocess.run(
+                [sys.executable, "-I", str(self.scripts / "typesafe_risk.py"), path],
+                capture_output=True, text=True, check=False, timeout=180,
+            )
         finally:
             os.unlink(path)
+        try:
+            return json.loads(proc.stdout)
+        except ValueError:
+            return {"available": False, "reason": (proc.stderr or "no output").strip()[-200:]}
 
 
 def detach(argv: list[str], log: Path) -> int:
