@@ -80,11 +80,20 @@ test -f .pi/agent/skills/walle-chat/SKILL.md
 test -f .pi/pi-personal/skills/walle-chat/SKILL.md
 test -f .claude/skills/ask-away/SKILL.md
 test -f .codex/skills/ask-away/SKILL.md
-test -f .pi/agent/skills/ask-away/SKILL.md
-test -f .pi/pi-personal/skills/ask-away/SKILL.md
-test -f .pi/agent/prompts/ask-away.md
-test -L .pi/pi-personal/prompts/ask-away.md
-grep -F 'Load and follow the `ask-away` skill' .pi/agent/prompts/ask-away.md >/dev/null
+# These skills stay available to Claude Code and Codex but are not loaded by
+# either Pi profile.
+for pi_profile in agent pi-personal; do
+  for removed_skill in ask-away create-notion-doc explainer oncall-intake read-issue review-story; do
+    ! test -e .pi/$pi_profile/skills/$removed_skill
+    ! test -L .pi/$pi_profile/skills/$removed_skill
+  done
+  ! test -e .pi/$pi_profile/prompts/ask-away.md
+  ! test -L .pi/$pi_profile/prompts/ask-away.md
+done
+for removed_skill in ask-away create-notion-doc explainer oncall-intake read-issue review-story; do
+  test -f .claude/skills/$removed_skill/SKILL.md
+  test -f .codex/skills/$removed_skill/SKILL.md
+done
 grep -F 'Ask exactly one question per message.' .agent-customizations/ask-away/SKILL.md >/dev/null
 grep -F 'Every question quotes the code it is about.' .agent-customizations/ask-away/SKILL.md >/dev/null
 

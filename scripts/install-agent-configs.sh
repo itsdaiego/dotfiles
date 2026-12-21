@@ -131,6 +131,15 @@ do
   retire_renamed_path "$old_review_risk_path"
 done
 
+# These skills and the /ask-away prompt were removed from both Pi profiles.
+# Claude Code and Codex keep their own copies.
+for pi_profile in agent pi-personal; do
+  for removed_skill in ask-away create-notion-doc explainer oncall-intake read-issue review-story; do
+    retire_renamed_path "$HOME/.pi/$pi_profile/skills/$removed_skill"
+  done
+  retire_renamed_path "$HOME/.pi/$pi_profile/prompts/ask-away.md"
+done
+
 for config_root in .ai .config/herdr/scripts .agent-customizations .codex .codex-personal .claude .pi .local/bin; do
   prepare_config_root "$config_root"
   git -C "$repo_dir" ls-files -- "$config_root" | while IFS= read -r relative_path; do
