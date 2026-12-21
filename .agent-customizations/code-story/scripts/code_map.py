@@ -14,7 +14,7 @@ Commands:
   render SPEC --out FILE      validate, then write the HTML page
   scan   REPO [--under DIR]   print a file-level import graph as JSON
   themes                      list the available theme slugs
-  serve  HTML|DIR [--profile] serve a map, or a rendered stack folder, with Ask Pi chat windows
+  serve  [HTML|DIR]          list a map on this machine's code map hub (port 7770) with Ask Pi chat windows
   mrs    --project P [filters] list matching MRs, following every page of results
   stack  --project P --mr N    find the stacked MRs around one MR (or --mrs 1,2,3 in a given order)
   render-stack MANIFEST --out-dir DIR  render one map per MR, linked as a stack
@@ -986,16 +986,21 @@ def build_parser() -> argparse.ArgumentParser:
     th = sub.add_parser("themes", help="list theme slugs")
     th.add_argument("--themes-dir")
     sv = sub.add_parser("serve", help="serve a rendered map or stack folder on localhost with Ask Pi chat windows")
-    sv.add_argument("html", help="a rendered code map (index.html), or a folder from render-stack")
+    sv.add_argument("html", nargs="?", default=None,
+                    help="a rendered code map (index.html), or a folder from render-stack; omit to just start the hub")
     sv.add_argument(
         "--profile", choices=["pi", "pi-personal"], default=None,
         help="whose Pi answers the chats (default: the harness that runs this command)",
     )
     sv.add_argument("--model", default="pi-claude-cli/claude-opus-5-5", help="provider/model for every chat")
     sv.add_argument("--thinking", default="medium", choices=["off", "minimal", "low", "medium", "high", "xhigh", "max"])
-    sv.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free port)")
+    sv.add_argument("--port", type=int, default=0,
+                    help="the hub's port on 127.0.0.1 (default: CODE_MAP_PORT, or 7770)")
     sv.add_argument("--no-open", action="store_true", help="do not open the browser")
-    sv.add_argument("--idle-minutes", type=int, default=120)
+    sv.add_argument("--idle-minutes", type=int, default=120,
+                    help="close an Ask Pi chat after this long with no page watching it")
+    sv.add_argument("--foreground", action="store_true",
+                    help="run the hub in this process instead of starting it in the background")
     sv.add_argument("--risk", action="store_true",
                     help="for a stack: start the background risk job once every MR page is ready")
     ls = sub.add_parser("mrs", help="list MRs that match, across every page of GitLab results")
@@ -1062,8 +1067,8 @@ def main(argv: list[str] | None = None) -> int:
         from code_map_serve import serve
 
         return serve(
-            Path(args.html), args.profile, args.port, not args.no_open, args.idle_minutes, args.model, args.thinking,
-            risk=args.risk,
+            Path(args.html) if args.html else None, args.profile, args.port, not args.no_open, args.idle_minutes,
+            args.model, args.thinking, risk=args.risk, foreground=args.foreground,
         )
     if args.command == "risk-stack":
         import code_map_risk
