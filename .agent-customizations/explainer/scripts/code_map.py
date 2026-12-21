@@ -1,0 +1,695 @@
+#!/usr/bin/env python3
+"""Build an interactive, themed code map for the explainer and code-story skills.
+
+The agent writes a small JSON spec that names the parts of the code that
+matter (nodes), the arrows between them (edges), the critical path, and a
+one-line note for each important source line. This script checks every file
+and line number against the real checkout, pulls in the source or the diff,
+and writes one self-contained HTML page: a layered graph on the left and a
+read-only code editor on the right, styled by a theme picker that reuses the
+Macmarchy palettes when they are installed.
+
+Commands:
+  check  SPEC                 validate a spec and print every problem
+  render SPEC --out FILE      validate, then write the HTML page
+  scan   REPO [--under DIR]   print a file-level import graph as JSON
+  themes                      list the available theme slugs
+
+Only the standard library is used, so the script runs with any Python 3.10+.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+TEMPLATE = SCRIPT_DIR / "code_map_template.html"
+PAYLOAD_MARKER = "__CODE_MAP_PAYLOAD__"
+DEFAULT_THEMES_DIR = Path(
+    os.environ.get(
+        "CODE_MAP_THEMES_DIR",
+        Path.home() / "Documents" / "code-stuff" / "python" / "macmarchy" / "themes",
+    )
+)
+CURRENT_THEME_FILE = Path.home() / ".config" / "theme-switcher" / "current"
+_UNSET: Any = object()
+
+THEME_KEYS = (
+    "background", "foreground", "bg1", "bg2", "comment", "fg_dim", "selection_bg",
+    "red", "green", "yellow", "blue", "purple", "cyan", "orange", "accent",
+)
+
+BUILTIN_THEMES: list[dict[str, Any]] = [
+    {"slug": "catppuccin", "name": "Catppuccin Mocha", "colors": {
+        "background": "#1e1e2e", "foreground": "#cdd6f4", "bg1": "#313244", "bg2": "#45475a",
+        "comment": "#6c7086", "fg_dim": "#bac2de", "selection_bg": "#585b70", "red": "#f38ba8",
+        "green": "#a6e3a1", "yellow": "#f9e2af", "blue": "#89b4fa", "purple": "#cba6f7",
+        "cyan": "#94e2d5", "orange": "#fab387", "accent": "#cba6f7"}},
+    {"slug": "tokyonight-storm", "name": "Tokyo Night Storm", "colors": {
+        "background": "#24283b", "foreground": "#c0caf5", "bg1": "#292e42", "bg2": "#3b4261",
+        "comment": "#565f89", "fg_dim": "#a9b1d6", "selection_bg": "#364a82", "red": "#f7768e",
+        "green": "#9ece6a", "yellow": "#e0af68", "blue": "#7aa2f7", "purple": "#bb9af7",
+        "cyan": "#7dcfff", "orange": "#ff9e64", "accent": "#7aa2f7"}},
+    {"slug": "gruvbox", "name": "Gruvbox Dark", "colors": {
+        "background": "#282828", "foreground": "#ebdbb2", "bg1": "#3c3836", "bg2": "#504945",
+        "comment": "#928374", "fg_dim": "#d5c4a1", "selection_bg": "#504945", "red": "#fb4934",
+        "green": "#b8bb26", "yellow": "#fabd2f", "blue": "#83a598", "purple": "#d3869b",
+        "cyan": "#8ec07c", "orange": "#fe8019", "accent": "#fe8019"}},
+    {"slug": "nord", "name": "Nord", "colors": {
+        "background": "#2e3440", "foreground": "#d8dee9", "bg1": "#3b4252", "bg2": "#434c5e",
+        "comment": "#616e88", "fg_dim": "#e5e9f0", "selection_bg": "#434c5e", "red": "#bf616a",
+        "green": "#a3be8c", "yellow": "#ebcb8b", "blue": "#81a1c1", "purple": "#b48ead",
+        "cyan": "#88c0d0", "orange": "#d08770", "accent": "#88c0d0"}},
+    {"slug": "rose-pine-moon", "name": "Rose Pine Moon", "colors": {
+        "background": "#232136", "foreground": "#e0def4", "bg1": "#2a273f", "bg2": "#393552",
+        "comment": "#6e6a86", "fg_dim": "#908caa", "selection_bg": "#44415a", "red": "#eb6f92",
+        "green": "#3e8fb0", "yellow": "#f6c177", "blue": "#9ccfd8", "purple": "#c4a7e7",
+        "cyan": "#9ccfd8", "orange": "#ea9a97", "accent": "#c4a7e7"}},
+    {"slug": "solarized-light", "name": "Solarized Light", "colors": {
+        "background": "#fdf6e3", "foreground": "#586e75", "bg1": "#eee8d5", "bg2": "#e4ddc8",
+        "comment": "#93a1a1", "fg_dim": "#657b83", "selection_bg": "#eee8d5", "red": "#dc322f",
+        "green": "#859900", "yellow": "#b58900", "blue": "#268bd2", "purple": "#6c71c4",
+        "cyan": "#2aa198", "orange": "#cb4b16", "accent": "#268bd2"}},
+]
+
+LANGUAGES = {
+    ".py": "python", ".pyi": "python", ".ts": "ts", ".tsx": "ts", ".js": "ts", ".jsx": "ts",
+    ".mjs": "ts", ".cjs": "ts", ".go": "go", ".rs": "rust", ".sql": "sql", ".rb": "ruby",
+    ".java": "java", ".kt": "java", ".swift": "swift", ".ex": "elixir", ".exs": "elixir",
+    ".clj": "clojure", ".lua": "lua", ".sh": "shell", ".zsh": "shell", ".c": "c", ".h": "c",
+    ".cc": "c", ".cpp": "c", ".hpp": "c", ".json": "json", ".yaml": "yaml", ".yml": "yaml",
+    ".toml": "yaml", ".md": "markdown", ".html": "html", ".css": "css", ".prisma": "ts",
+    ".graphql": "ts", ".proto": "c", ".vue": "ts", ".svelte": "ts",
+}
+
+SKIP_DIRS = {
+    ".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next",
+    "target", ".mypy_cache", ".pytest_cache", "coverage", "graphify-out", ".turbo",
+}
+
+
+class SpecError(ValueError):
+    """Raised when a spec does not match the checkout it describes."""
+
+    def __init__(self, errors: list[str]):
+        super().__init__("\n".join(errors))
+        self.errors = errors
+
+
+# --------------------------------------------------------------------- git
+
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, check=False
+    )
+
+
+def read_file(repo: Path, path: str, ref: str | None) -> list[str] | None:
+    """Return the file's lines at ``ref`` (or the working tree), or None if absent."""
+    if ref:
+        proc = _git(repo, "show", f"{ref}:{path}")
+        if proc.returncode != 0:
+            return None
+        text = proc.stdout
+    else:
+        target = repo / path
+        if not target.is_file():
+            return None
+        text = target.read_text(errors="replace")
+    return text.splitlines()
+
+
+_LINE_REF = re.compile(r"\bL(\d+)\b")
+
+
+def detail_refs(text: str) -> list[int]:
+    """Line numbers a node's detail text links to with ``L123``."""
+    return [int(m) for m in _LINE_REF.findall(text or "")]
+
+
+_HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$")
+
+
+def diff_rows(repo: Path, base: str, head: str, path: str, context: int = 6) -> list[dict]:
+    """Parse ``git diff base head -- path`` into display rows.
+
+    Each row has ``kind`` (hunk, ctx, add, del), the ``old`` and ``new`` line
+    numbers (None on the side where the line does not exist), and ``text``.
+    """
+    proc = _git(repo, "diff", f"-U{context}", "--no-color", base, head, "--", path)
+    if proc.returncode != 0:
+        raise SpecError([f"git diff failed for {path}: {proc.stderr.strip()}"])
+    rows: list[dict] = []
+    old = new = 0
+    in_hunk = False
+    for raw in proc.stdout.splitlines():
+        match = _HUNK.match(raw)
+        if match:
+            old, new = int(match.group(1)), int(match.group(2))
+            rows.append({"kind": "hunk", "old": None, "new": None, "text": raw})
+            in_hunk = True
+            continue
+        if not in_hunk or raw.startswith("\\"):
+            continue
+        tag, text = raw[:1], raw[1:]
+        if tag == "+":
+            rows.append({"kind": "add", "old": None, "new": new, "text": text})
+            new += 1
+        elif tag == "-":
+            rows.append({"kind": "del", "old": old, "new": None, "text": text})
+            old += 1
+        else:
+            rows.append({"kind": "ctx", "old": old, "new": new, "text": text})
+            old += 1
+            new += 1
+    return rows
+
+
+# -------------------------------------------------------------- validation
+
+
+def _range(value: Any) -> tuple[int, int] | None:
+    if (
+        isinstance(value, list)
+        and len(value) == 2
+        and all(isinstance(v, int) for v in value)
+        and 1 <= value[0] <= value[1]
+    ):
+        return value[0], value[1]
+    return None
+
+
+def _file_lines(spec: dict, path: str, side: str = "new") -> list[str] | None:
+    repo = Path(spec["repo"])
+    if spec.get("mode") == "diff":
+        ref = spec.get("base") if side == "old" else spec.get("head")
+        lines = read_file(repo, path, ref)
+        if lines is None and side == "new":
+            # A deleted file only exists at base; point at that content.
+            lines = read_file(repo, path, spec.get("base"))
+        return lines
+    return read_file(repo, path, spec.get("ref"))
+
+
+def validate(spec: dict) -> list[str]:
+    """Return a list of human-readable problems; an empty list means valid."""
+    errors: list[str] = []
+    for key in ("title", "repo", "summary", "nodes"):
+        if not spec.get(key):
+            errors.append(f"spec is missing '{key}'")
+    if errors:
+        return errors
+    repo = Path(spec["repo"])
+    if not repo.is_dir():
+        return [f"repo {repo} is not a directory"]
+    mode = spec.get("mode", "source")
+    if mode not in ("source", "diff"):
+        errors.append(f"mode must be 'source' or 'diff', not {mode!r}")
+    if mode == "diff":
+        for key in ("base", "head"):
+            if not spec.get(key):
+                errors.append(f"diff mode needs '{key}' (a commit SHA or ref)")
+            elif _git(repo, "rev-parse", "--verify", f"{spec[key]}^{{commit}}").returncode:
+                errors.append(f"{key} {spec[key]!r} is not a commit in {repo}")
+        if errors:
+            return errors
+
+    layers = spec.get("layers") or []
+    cache: dict[tuple[str, str], list[str] | None] = {}
+
+    def lines_for(path: str, side: str = "new") -> list[str] | None:
+        if (path, side) not in cache:
+            cache[(path, side)] = _file_lines(spec, path, side)
+        return cache[(path, side)]
+
+    ids: set[str] = set()
+    for i, node in enumerate(spec["nodes"]):
+        nid = node.get("id")
+        where = f"node {nid or i}"
+        if not nid:
+            errors.append(f"node #{i} has no id")
+            continue
+        if nid in ids:
+            errors.append(f"duplicate node id {nid!r}")
+        ids.add(nid)
+        for key in ("label", "file", "summary"):
+            if not node.get(key):
+                errors.append(f"{where} is missing '{key}'")
+        if layers and node.get("layer") not in layers:
+            errors.append(f"{where} uses layer {node.get('layer')!r}, which is not in layers {layers}")
+        span = _range(node.get("lines"))
+        if span is None:
+            errors.append(f"{where} needs 'lines': [start, end] with 1 <= start <= end")
+        path = node.get("file")
+        if not path:
+            continue
+        content = lines_for(path)
+        if content is None:
+            errors.append(f"{where}: file {path} does not exist in {repo}")
+            continue
+        if span and span[1] > len(content):
+            errors.append(
+                f"{where}: lines {span[0]}-{span[1]} run past the end of {path} ({len(content)} lines)"
+            )
+        for ref in detail_refs(node.get("detail", "")):
+            if not 1 <= ref <= len(content):
+                errors.append(
+                    f"{where}: detail links to L{ref}, but {path} has {len(content)} lines"
+                )
+        notes = (spec.get("files") or {}).get(path, {}).get("notes") or []
+        if span and not any(
+            isinstance(n.get("line"), int) and span[0] <= n["line"] <= span[1]
+            and n.get("side", "new") == "new"
+            for n in notes
+        ):
+            errors.append(f"{where} has no one-line note inside lines {span[0]}-{span[1]} of {path}")
+
+    for i, edge in enumerate(spec.get("edges") or []):
+        for end in ("from", "to"):
+            if edge.get(end) not in ids:
+                errors.append(f"edge #{i} {end} unknown node {edge.get(end)!r}")
+    by_id = {n.get("id"): n for n in spec["nodes"]}
+    for nid in spec.get("path") or []:
+        if nid not in ids:
+            errors.append(f"path names unknown node {nid!r}")
+        elif not (by_id[nid].get("detail") or "").strip():
+            errors.append(
+                f"node {nid} is on the path but has no 'detail' (a few sentences of context)"
+            )
+
+    for path, info in (spec.get("files") or {}).items():
+        if not info.get("summary"):
+            errors.append(f"files[{path}] is missing its one-line 'summary'")
+        for note in info.get("notes") or []:
+            side = note.get("side", "new")
+            line = note.get("line")
+            if not note.get("text"):
+                errors.append(f"{path}: note on line {line} has no text")
+            if not isinstance(line, int) or line < 1:
+                errors.append(f"{path}: note line {line!r} is not a positive integer")
+                continue
+            content = lines_for(path, side)
+            if content is None:
+                errors.append(f"{path}: file does not exist ({side} side) for note on line {line}")
+            elif line > len(content):
+                errors.append(
+                    f"{path}: note on line {line} is past the end of the file ({len(content)} lines)"
+                )
+    return errors
+
+
+def note_preview(spec: dict) -> str:
+    """Print each node's first line and each note beside the real source line.
+
+    Validation proves a line number exists; this preview lets a reader see
+    whether the note actually describes that line.
+    """
+    out: list[str] = []
+    for node in spec.get("nodes") or []:
+        lines = _file_lines(spec, node["file"]) or []
+        start, end = node["lines"]
+        first = lines[start - 1].strip() if start <= len(lines) else "<missing>"
+        out.append(f"node {node['id']}  {node['file']}:{start}-{end}  | {first[:70]}")
+        for ref in detail_refs(node.get("detail", "")):
+            src = lines[ref - 1].strip() if 1 <= ref <= len(lines) else "<missing>"
+            out.append(f"detail {node['id']} L{ref}  | {src[:70]}")
+    for path, info in (spec.get("files") or {}).items():
+        for note in info.get("notes") or []:
+            side = note.get("side", "new")
+            lines = _file_lines(spec, path, side) or []
+            line = note.get("line", 0)
+            src = lines[line - 1].strip() if 1 <= line <= len(lines) else "<missing>"
+            tag = " (old)" if side == "old" else ""
+            out.append(f"{path}:{line}{tag}  | {src[:70]:<70} | {note.get('text', '')}")
+    return "\n".join(out)
+
+
+# ------------------------------------------------------------------ themes
+
+
+def _parse_theme_yaml(text: str) -> dict[str, str]:
+    """Read the flat ``key: "value"  # comment`` format Macmarchy themes use."""
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#") or ":" not in line:
+            continue
+        key, _, rest = line.partition(":")
+        rest = rest.strip()
+        if rest.startswith('"'):
+            value = rest[1:].split('"', 1)[0]
+        elif rest.startswith("'"):
+            value = rest[1:].split("'", 1)[0]
+        else:
+            value = rest.split("#", 1)[0].strip()
+        values[key.strip()] = value
+    return values
+
+
+def _complete(colors: dict[str, str]) -> dict[str, str]:
+    """Fill keys a theme leaves out with the closest color it does define."""
+    fallbacks = {
+        "bg1": "background", "bg2": "bg1", "fg_dim": "foreground", "comment": "fg_dim",
+        "selection_bg": "bg2", "accent": "blue", "blue": "accent", "purple": "accent",
+        "cyan": "blue", "green": "accent", "red": "accent", "yellow": "orange",
+        "orange": "yellow",
+    }
+    out = dict(colors)
+    for _ in range(4):
+        for key, source in fallbacks.items():
+            if key not in out and source in out:
+                out[key] = out[source]
+    for key in THEME_KEYS:
+        out.setdefault(key, out.get("foreground", "#cccccc"))
+    return {k: out[k] for k in THEME_KEYS}
+
+
+def load_themes(themes_dir: Path | None = _UNSET) -> list[dict[str, Any]]:
+    """Load Macmarchy palettes, falling back to a small built-in set."""
+    if themes_dir is _UNSET:
+        themes_dir = DEFAULT_THEMES_DIR
+    themes: list[dict[str, Any]] = []
+    if themes_dir is not None and Path(themes_dir).is_dir():
+        for path in sorted(Path(themes_dir).glob("*.yaml")):
+            raw = _parse_theme_yaml(path.read_text(errors="replace"))
+            if not raw.get("background") or not raw.get("foreground"):
+                continue
+            colors = {k: raw[k] for k in THEME_KEYS if raw.get(k, "").startswith("#")}
+            name = raw.get("display_name") or path.stem
+            themes.append({"slug": raw.get("slug") or path.stem, "name": name, "colors": _complete(colors)})
+    if not themes:
+        themes = [dict(t, colors=_complete(t["colors"])) for t in BUILTIN_THEMES]
+    return themes
+
+
+def pick_default_theme(themes: list[dict], requested: str | None) -> str:
+    slugs = [t["slug"] for t in themes]
+    candidates = [requested]
+    if CURRENT_THEME_FILE.is_file():
+        candidates.append(CURRENT_THEME_FILE.read_text().strip())
+    candidates += ["catppuccin", slugs[0]]
+    return next(c for c in candidates if c in slugs)
+
+
+# ----------------------------------------------------------------- payload
+
+
+def language_for(path: str) -> str:
+    return LANGUAGES.get(Path(path).suffix.lower(), "text")
+
+
+def build_payload(spec: dict) -> dict:
+    """Turn a valid spec into the data the HTML page renders."""
+    repo = Path(spec["repo"])
+    mode = spec.get("mode", "source")
+    paths: list[str] = []
+    for node in spec["nodes"]:
+        if node["file"] not in paths:
+            paths.append(node["file"])
+    for path in spec.get("files") or {}:
+        if path not in paths:
+            paths.append(path)
+
+    files: dict[str, dict] = {}
+    for path in paths:
+        info = (spec.get("files") or {}).get(path, {})
+        entry: dict[str, Any] = {
+            "lang": language_for(path),
+            "summary": info.get("summary", ""),
+            "lines": _file_lines(spec, path) or [],
+            "notes": {},
+            "oldNotes": {},
+            "view": "source",
+            "rows": [],
+            "added": 0,
+            "removed": 0,
+        }
+        for note in info.get("notes") or []:
+            bucket = "oldNotes" if note.get("side") == "old" else "notes"
+            entry[bucket][str(note["line"])] = note["text"]
+        if mode == "diff":
+            rows = diff_rows(repo, spec["base"], spec["head"], path)
+            if rows:
+                entry["view"] = "diff"
+                entry["rows"] = rows
+                entry["added"] = sum(r["kind"] == "add" for r in rows)
+                entry["removed"] = sum(r["kind"] == "del" for r in rows)
+        files[path] = entry
+
+    nodes = []
+    for node in spec["nodes"]:
+        start, end = node["lines"]
+        item = {k: node.get(k) for k in ("id", "label", "layer", "file", "summary", "detail", "kind")}
+        item["lines"] = [start, end]
+        rows = files[node["file"]]["rows"]
+        item["added"] = sum(1 for r in rows if r["kind"] == "add" and start <= r["new"] <= end)
+        item["removed"] = sum(
+            1 for i, r in enumerate(rows)
+            if r["kind"] == "del" and _del_inside(rows, i, start, end)
+        )
+        nodes.append(item)
+
+    layers = list(spec.get("layers") or [])
+    for node in nodes:
+        if node.get("layer") and node["layer"] not in layers:
+            layers.append(node["layer"])
+    if not layers:
+        layers = ["Code"]
+    for node in nodes:
+        node["layer"] = node.get("layer") or layers[0]
+
+    head = spec.get("head") or spec.get("ref")
+    if not head and _git(repo, "rev-parse", "HEAD").returncode == 0:
+        head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    return {
+        "title": spec["title"],
+        "question": spec.get("question", ""),
+        "summary": spec["summary"],
+        "mode": mode,
+        "repo": str(repo),
+        "repoName": spec.get("repoName") or repo.name,
+        "head": head,
+        "base": spec.get("base"),
+        "layers": layers,
+        "nodes": nodes,
+        "edges": spec.get("edges") or [],
+        "path": spec.get("path") or [],
+        "files": files,
+        "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+    }
+
+
+def _del_inside(rows: list[dict], index: int, start: int, end: int) -> bool:
+    """A deleted line belongs to a node when the next new-side line is inside it."""
+    for row in rows[index:]:
+        if row["new"] is not None:
+            return start <= row["new"] <= end + 1
+    return False
+
+
+def render(
+    spec: dict,
+    out: Path,
+    themes_dir: Path | None = _UNSET,
+    default_theme: str | None = None,
+) -> Path:
+    errors = validate(spec)
+    if errors:
+        raise SpecError(errors)
+    payload = build_payload(spec)
+    themes = load_themes(themes_dir)
+    payload["themes"] = themes
+    payload["defaultTheme"] = pick_default_theme(themes, default_theme)
+    data = json.dumps(payload, ensure_ascii=False)
+    # Keep the JSON inert inside <script>: no tag can close early.
+    data = data.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    html = TEMPLATE.read_text().replace(PAYLOAD_MARKER, data)
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html)
+    return out
+
+
+def extract_payload(html: str) -> dict:
+    match = re.search(
+        r'<script type="application/json" id="code-map-data">(.*?)</script>', html, re.S
+    )
+    if not match:
+        raise ValueError("no code map payload in HTML")
+    return json.loads(match.group(1))
+
+
+# -------------------------------------------------------------------- scan
+
+
+def _list_files(repo: Path, under: str | None) -> list[str]:
+    proc = _git(repo, "ls-files", "--cached", "--others", "--exclude-standard")
+    if proc.returncode == 0:
+        files = proc.stdout.splitlines()
+    else:
+        files = []
+        for root, dirs, names in os.walk(repo):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+            for name in names:
+                files.append(str(Path(root, name).relative_to(repo)))
+    files = [f for f in files if not (set(Path(f).parts) & SKIP_DIRS)]
+    if under:
+        prefix = under.rstrip("/") + "/"
+        files = [f for f in files if f.startswith(prefix)]
+    return sorted(f for f in files if (repo / f).is_file())
+
+
+def _python_modules(files: list[str]) -> dict[str, str]:
+    modules: dict[str, str] = {}
+    for path in files:
+        if not path.endswith(".py"):
+            continue
+        parts = list(Path(path).with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        # Register every suffix so src/ layouts and nested apps still resolve.
+        for i in range(len(parts)):
+            modules.setdefault(".".join(parts[i:]), path)
+    return modules
+
+
+def _python_imports(path: str, text: str) -> list[str]:
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return []
+    package = list(Path(path).parent.parts)
+    names: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names += [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                anchor = package[: len(package) - (node.level - 1)] if node.level > 1 else package
+                base = ".".join([*anchor, base] if base else anchor)
+            for alias in node.names:
+                names.append(f"{base}.{alias.name}" if base else alias.name)
+            if base:
+                names.append(base)
+    return names
+
+
+_JS_IMPORT = re.compile(
+    r"""(?:import|export)\s[^'"]*?from\s*['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]|"""
+    r"""require\(\s*['"]([^'"]+)['"]\s*\)|^\s*import\s+['"]([^'"]+)['"]""",
+    re.M,
+)
+_JS_EXTS = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js")
+
+
+def scan(repo: Path, under: str | None = None) -> dict:
+    """Build a file-level import graph without graphify.
+
+    It resolves Python imports to repository modules and relative JS/TS
+    imports to files. Dynamic imports, registries, and string dispatch are not
+    visible here, so treat the result as a starting map and confirm by reading.
+    """
+    repo = Path(repo)
+    files = _list_files(repo, None)
+    scope = set(_list_files(repo, under)) if under else set(files)
+    file_set = set(files)
+    modules = _python_modules(files)
+    edges: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(src: str, dst: str | None) -> None:
+        if dst and dst != src and (src, dst) not in seen:
+            seen.add((src, dst))
+            edges.append({"from": src, "to": dst})
+
+    summary: dict[str, dict] = {}
+    for path in sorted(scope):
+        lang = language_for(path)
+        if lang not in ("python", "ts"):
+            continue
+        text = (repo / path).read_text(errors="replace")
+        summary[path] = {"lang": lang, "lines": text.count("\n") + 1}
+        if lang == "python":
+            for name in _python_imports(path, text):
+                add(path, modules.get(name))
+        else:
+            for match in _JS_IMPORT.finditer(text):
+                spec = next(g for g in match.groups() if g)
+                if not spec.startswith("."):
+                    continue
+                base = os.path.normpath(os.path.join(os.path.dirname(path), spec))
+                add(path, next((base + e for e in _JS_EXTS if base + e in file_set), None))
+    return {"repo": str(repo), "files": summary, "edges": edges}
+
+
+# --------------------------------------------------------------------- cli
+
+
+def _load_spec(path: str) -> dict:
+    return json.loads(Path(path).read_text())
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    check = sub.add_parser("check", help="validate a spec")
+    check.add_argument("spec")
+    check.add_argument(
+        "--show-notes", action="store_true", help="print every note beside its source line"
+    )
+    rend = sub.add_parser("render", help="validate and write the HTML page")
+    rend.add_argument("spec")
+    rend.add_argument("--out", required=True)
+    rend.add_argument("--theme", help="default theme slug")
+    rend.add_argument("--themes-dir", help="directory of Macmarchy theme YAML files")
+    rend.add_argument("--open", action="store_true", help="open the page when done (macOS)")
+    sc = sub.add_parser("scan", help="print a file-level import graph")
+    sc.add_argument("repo")
+    sc.add_argument("--under", help="only scan files under this repo-relative folder")
+    th = sub.add_parser("themes", help="list theme slugs")
+    th.add_argument("--themes-dir")
+    args = parser.parse_args(argv)
+
+    if args.command == "check":
+        spec = _load_spec(args.spec)
+        errors = validate(spec)
+        for error in errors:
+            print(f"error: {error}", file=sys.stderr)
+        if not errors:
+            if args.show_notes:
+                print(note_preview(spec))
+            print("ok")
+        return 1 if errors else 0
+    if args.command == "render":
+        themes_dir = Path(args.themes_dir) if args.themes_dir else _UNSET
+        try:
+            out = render(_load_spec(args.spec), Path(args.out), themes_dir, args.theme)
+        except SpecError as exc:
+            for error in exc.errors:
+                print(f"error: {error}", file=sys.stderr)
+            return 1
+        print(out.resolve())
+        if args.open and sys.platform == "darwin":
+            subprocess.run(["open", str(out)], check=False)
+        return 0
+    if args.command == "scan":
+        print(json.dumps(scan(Path(args.repo), args.under), indent=1))
+        return 0
+    themes = load_themes(Path(args.themes_dir) if args.themes_dir else _UNSET)
+    for theme in themes:
+        print(f"{theme['slug']}\t{theme['name']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

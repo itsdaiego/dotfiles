@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code map</title>
+<style>
+:root {
+  --ui: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrainsMono Nerd Font", "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.45 var(--ui); }
+button, select { font: inherit; color: inherit; }
+.app { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+
+header { display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+header h1 { font-size: 14px; font-weight: 600; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+header .meta { color: var(--muted); font: 12px var(--mono); white-space: nowrap; }
+header .spacer { flex: 1; }
+.tag { border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; font: 11px var(--mono); color: var(--dim); }
+.tag.diff { color: var(--accent); border-color: var(--accent-soft); }
+select { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; }
+
+main { display: grid; grid-template-columns: var(--left, 54%) 5px 1fr; min-height: 0; }
+/* Swapped: the code editor takes the left column; --left stays the graph side's width. */
+main.swapped { grid-template-columns: 1fr 5px var(--left, 54%); }
+main.swapped .right { order: 0; } main.swapped .resizer { order: 1; } main.swapped .left { order: 2; }
+header button.tool { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 3px 9px; cursor: pointer; color: var(--dim); font-size: 12px; }
+header button.tool:hover { color: var(--fg); border-color: var(--accent-soft); }
+header button.tool.on { color: var(--fg); border-color: var(--accent-soft); }
+.resizer { cursor: col-resize; background: var(--line); opacity: .5; }
+.resizer:hover { opacity: 1; background: var(--accent-soft); }
+
+.left { display: grid; grid-template-rows: auto minmax(120px, 1fr) 5px var(--detail-h, 34%) auto; min-height: 0; min-width: 0; }
+.left.detail-hidden { grid-template-rows: auto minmax(120px, 1fr) 0 0 auto; }
+.left.detail-hidden .detail { display: none; }
+.hresizer { cursor: row-resize; background: var(--line); opacity: .5; }
+.hresizer:hover { opacity: 1; background: var(--accent-soft); }
+.detail { overflow: auto; padding: 14px 18px 16px; min-height: 0; }
+.detail .dhead { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.detail .kicker { color: var(--muted); font: 600 10.5px var(--ui); letter-spacing: .08em; text-transform: uppercase; }
+.detail .dnav { margin-left: auto; display: flex; gap: 6px; }
+.detail .dnav button { background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 0 8px; cursor: pointer; color: var(--muted); font-size: 12px; }
+.detail .dnav button:hover { color: var(--fg); border-color: var(--accent-soft); }
+.detail .dnav button:disabled { opacity: .35; cursor: default; }
+.detail h2 { margin: 0 0 2px; font: 600 15px var(--ui); color: var(--fg); }
+.detail .loc { background: none; border: 0; padding: 0; margin-bottom: 10px; cursor: pointer; color: var(--muted); font: 11.5px var(--mono); }
+.detail .loc:hover { color: var(--accent); }
+.detail .body { max-width: 78ch; }
+.detail p { margin: 0 0 10px; line-height: 1.6; color: var(--fg); }
+.detail ul { margin: 0 0 10px; padding-left: 18px; line-height: 1.6; }
+.detail li { margin-bottom: 3px; }
+.detail code { font: 12px var(--mono); background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+.detail button.lref { background: none; border: 0; padding: 0; cursor: pointer; color: var(--accent); font: 12px var(--mono); text-decoration: underline dotted; text-underline-offset: 3px; }
+.detail .links { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.detail .links button { background: none; border: 0; padding: 0; cursor: pointer; color: var(--dim); font-size: 12px; }
+.detail .links button:hover { color: var(--accent); }
+.detail .links em { font-style: normal; color: var(--muted); }
+.summary { padding: 12px 16px 10px; color: var(--dim); max-width: 78ch; }
+.summary .q { color: var(--fg); margin-bottom: 4px; }
+.graph-wrap { position: relative; min-height: 0; overflow: hidden; }
+svg#graph { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; }
+svg#graph.dragging { cursor: grabbing; }
+.graph-tools { position: absolute; right: 12px; top: 10px; display: flex; gap: 6px; }
+.graph-tools button, .steps button.nav { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 2px 8px; cursor: pointer; color: var(--dim); }
+.graph-tools button:hover, .steps button.nav:hover { color: var(--fg); border-color: var(--accent-soft); }
+.legend { position: absolute; left: 16px; bottom: 10px; color: var(--muted); font-size: 11px; display: flex; gap: 14px; }
+.legend i { display: inline-block; width: 18px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 5px; }
+
+.lane-label { fill: var(--muted); font: 600 10px var(--ui); letter-spacing: .08em; text-transform: uppercase; }
+.lane-rule { stroke: var(--line); stroke-width: 1; }
+.node rect.box { fill: var(--panel); stroke: var(--line); stroke-width: 1; rx: 7; }
+.node.on-path rect.box { stroke: var(--accent-soft); }
+.node:hover rect.box { stroke: var(--accent); }
+.node.selected rect.box { stroke: var(--accent); stroke-width: 1.6; fill: var(--accent-bg); }
+.node text.label { fill: var(--fg); font: 600 12.5px var(--ui); }
+.node text.sub { fill: var(--muted); font: 11px var(--mono); }
+.node text.delta-add { fill: var(--green); font: 11px var(--mono); }
+.node text.delta-del { fill: var(--red); font: 11px var(--mono); }
+.node circle.step { fill: var(--bg); stroke: var(--accent); stroke-width: 1.2; }
+.node text.step { fill: var(--accent); font: 600 10px var(--ui); text-anchor: middle; dominant-baseline: central; }
+.node { cursor: pointer; transition: opacity .15s; }
+.edge path { fill: none; stroke: var(--edge); stroke-width: 1.2; transition: opacity .15s, stroke .15s; }
+.edge.critical path { stroke: var(--accent); stroke-width: 1.8; }
+.edge text { fill: var(--muted); font: 10.5px var(--ui); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+.edge.critical text { fill: var(--dim); }
+.faded { opacity: .18; }
+
+.steps { display: flex; align-items: center; gap: 6px; padding: 8px 16px 12px; border-top: 1px solid var(--line); overflow-x: auto; white-space: nowrap; }
+.steps .step { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px 2px 4px; background: transparent; cursor: pointer; color: var(--dim); display: inline-flex; align-items: center; gap: 6px; }
+.steps .step b { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font-size: 10px; color: var(--accent); border: 1px solid var(--accent-soft); }
+.steps .step.active { color: var(--fg); border-color: var(--accent); }
+.steps .arrow { color: var(--muted); }
+.steps .label { color: var(--muted); font-size: 11px; margin-right: 4px; text-transform: uppercase; letter-spacing: .08em; }
+
+.right { display: grid; grid-template-rows: auto auto 1fr auto; min-height: 0; min-width: 0; background: var(--editor); }
+.tabs { display: flex; overflow-x: auto; border-bottom: 1px solid var(--line); background: var(--bg); }
+.tabs button { border: 0; border-right: 1px solid var(--line); background: transparent; padding: 7px 14px; cursor: pointer; color: var(--muted); font: 12px var(--mono); white-space: nowrap; }
+.tabs button.active { color: var(--fg); background: var(--editor); box-shadow: inset 0 -1px 0 var(--accent); }
+.filehead { padding: 10px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 3px; }
+.filehead .path { font: 12px var(--mono); color: var(--fg); display: flex; gap: 10px; align-items: center; }
+.filehead .path .counts .a { color: var(--green); }
+.filehead .path .counts .d { color: var(--red); }
+.filehead .about { color: var(--dim); }
+.filehead .node-about { color: var(--muted); font-size: 12px; }
+.seg { margin-left: auto; display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+.seg button { border: 0; background: transparent; padding: 1px 9px; cursor: pointer; color: var(--muted); font: 11px var(--ui); }
+.seg button.on { background: var(--panel); color: var(--fg); }
+
+.code { overflow: auto; min-height: 0; font: 12.5px/1.6 var(--mono); tab-size: 4; }
+.code table { border-collapse: collapse; width: 100%; }
+.code tr { cursor: default; }
+.code td { padding: 0; vertical-align: top; }
+.code td.num { color: var(--muted); text-align: right; padding: 0 10px 0 12px; user-select: none; min-width: 3.5em; opacity: .75; }
+.code td.mark { width: 14px; text-align: center; user-select: none; color: var(--muted); }
+.code td.src { white-space: pre; padding-right: 24px; }
+.code tr.in-range td { background: var(--range-bg); }
+.code tr.in-range td.num { opacity: 1; color: var(--dim); box-shadow: inset 2px 0 0 var(--accent-soft); }
+.code tr.add td { background: var(--add-bg); }
+.code tr.add td.mark { color: var(--green); }
+.code tr.del td { background: var(--del-bg); }
+.code tr.del td.mark { color: var(--red); }
+.code tr.hunk td { color: var(--muted); background: var(--panel); font-size: 11.5px; padding-top: 2px; padding-bottom: 2px; }
+.code tr.noted td.num { color: var(--accent); opacity: 1; }
+.code tr.noted td.mark::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
+.code tr.noted.add td.mark::before, .code tr.noted.del td.mark::before { display: none; }
+.code tr.selected td { background: var(--sel-bg) !important; }
+.code tr:hover td.src { background-image: linear-gradient(var(--hover-bg), var(--hover-bg)); }
+.code .ghost { color: var(--muted); font-family: var(--ui); font-size: 11.5px; font-style: italic; margin-left: 2.5em; opacity: .9; }
+.code .ghost::before { content: "\2014  "; opacity: .6; }
+.empty { padding: 40px 24px; color: var(--muted); }
+
+.notebar { border-top: 1px solid var(--line); padding: 9px 16px 11px; min-height: 40px; display: flex; gap: 12px; align-items: baseline; background: var(--bg); }
+.notebar .where { font: 11.5px var(--mono); color: var(--accent); white-space: nowrap; }
+.notebar .what { color: var(--fg); }
+.notebar .what.none { color: var(--muted); }
+.notebar .nav { margin-left: auto; display: flex; gap: 6px; }
+.notebar .nav button { background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 0 7px; cursor: pointer; color: var(--muted); }
+.notebar .nav button:hover { color: var(--fg); }
+
+.tok-k { color: var(--purple); }
+.tok-s { color: var(--green); }
+.tok-n { color: var(--orange); }
+.tok-c { color: var(--muted); font-style: italic; }
+.tok-f { color: var(--blue); }
+.tok-t { color: var(--yellow); }
+.tok-d { color: var(--cyan); }
+kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1 id="title"></h1>
+    <span class="tag" id="mode"></span>
+    <span class="meta" id="meta"></span>
+    <span class="spacer"></span>
+    <span class="meta"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> steps &nbsp; <kbd>[</kbd> <kbd>]</kbd> notes</span>
+    <button class="tool" id="toggle-detail" title="Show or hide the explanation panel (e)">Explain</button>
+    <button class="tool" id="swap" title="Put the code on the other side (s)">&#8644; Swap</button>
+    <select id="theme" aria-label="Theme"></select>
+  </header>
+  <main id="main">
+    <section class="left">
+      <div class="summary"><div class="q" id="question"></div><div id="summary"></div></div>
+      <div class="graph-wrap">
+        <svg id="graph" xmlns="http://www.w3.org/2000/svg"></svg>
+        <div class="graph-tools"><button id="fit" title="Fit graph">Fit</button></div>
+        <div class="legend"><span><i style="border-color: var(--accent)"></i>critical path</span><span><i style="border-color: var(--edge)"></i>other link</span></div>
+      </div>
+      <div class="hresizer" id="hresizer" title="Drag to resize"></div>
+      <article class="detail" id="detail" aria-live="polite"></article>
+      <nav class="steps" id="steps"></nav>
+    </section>
+    <div class="resizer" id="resizer" title="Drag to resize"></div>
+    <section class="right">
+      <div class="tabs" id="tabs"></div>
+      <div class="filehead" id="filehead"></div>
+      <div class="code" id="code"><div class="empty">Click a box in the graph to open its code.</div></div>
+      <div class="notebar" id="notebar"></div>
+    </section>
+  </main>
+</div>
+<script type="application/json" id="code-map-data">__CODE_MAP_PAYLOAD__</script>
+<script>
+(function () {
+  "use strict";
+  const DATA = JSON.parse(document.getElementById("code-map-data").textContent);
+  const SVG = "http://www.w3.org/2000/svg";
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const sv = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const k in attrs || {}) e.setAttribute(k, attrs[k]); return e; };
+  const byId = new Map(DATA.nodes.map((n) => [n.id, n]));
+  const stepOf = new Map(DATA.path.map((id, i) => [id, i]));
+  const state = { node: null, file: null, view: null, line: null, tabs: [] };
+
+  // ------------------------------------------------------------ theme
+  function hex(c) { const h = c.replace("#", ""); const f = h.length === 3 ? h.split("").map((x) => x + x).join("") : h; return [0, 2, 4].map((i) => parseInt(f.slice(i, i + 2), 16)); }
+  function mix(a, b, t) { const x = hex(a), y = hex(b); return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join(""); }
+  function lum(c) { return hex(c).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0); }
+  function applyTheme(slug) {
+    const theme = DATA.themes.find((t) => t.slug === slug) || DATA.themes[0];
+    const c = theme.colors, r = document.documentElement.style, light = lum(c.background) > lum(c.foreground);
+    const set = (k, v) => r.setProperty("--" + k, v);
+    set("bg", c.background); set("fg", c.foreground); set("dim", c.fg_dim); set("muted", c.comment);
+    set("panel", mix(c.background, c.foreground, light ? 0.05 : 0.055));
+    set("editor", mix(c.background, light ? "#ffffff" : "#000000", light ? 0.35 : 0.12));
+    set("line", mix(c.background, c.foreground, 0.14));
+    set("edge", mix(c.background, c.foreground, 0.32));
+    set("accent", c.accent); set("accent-soft", mix(c.background, c.accent, 0.5)); set("accent-bg", mix(c.background, c.accent, 0.12));
+    set("range-bg", mix(c.background, c.accent, light ? 0.06 : 0.07));
+    set("sel-bg", mix(c.background, c.accent, light ? 0.16 : 0.2));
+    set("hover-bg", light ? "rgba(0,0,0,.035)" : "rgba(255,255,255,.035)");
+    set("add-bg", mix(c.background, c.green, 0.13)); set("del-bg", mix(c.background, c.red, 0.13));
+    for (const k of ["red", "green", "yellow", "blue", "purple", "cyan", "orange"]) set(k, c[k]);
+    document.documentElement.style.colorScheme = light ? "light" : "dark";
+    try { localStorage.setItem("code-map-theme", theme.slug); } catch (e) {}
+    $("theme").value = theme.slug;
+  }
+  function setupThemes() {
+    const select = $("theme");
+    for (const t of DATA.themes) { const o = el("option", null, t.name); o.value = t.slug; select.appendChild(o); }
+    let saved = null; try { saved = localStorage.getItem("code-map-theme"); } catch (e) {}
+    applyTheme(DATA.themes.some((t) => t.slug === saved) ? saved : DATA.defaultTheme);
+    select.addEventListener("change", () => applyTheme(select.value));
+  }
+
+  // ----------------------------------------------------------- header
+  function setupHeader() {
+    document.title = DATA.title;
+    $("title").textContent = DATA.title;
+    const short = (s) => (s || "").slice(0, 10);
+    if (DATA.mode === "diff") { $("mode").textContent = "diff"; $("mode").classList.add("diff"); $("meta").textContent = DATA.repoName + "  " + short(DATA.base) + ".." + short(DATA.head); }
+    else { $("mode").textContent = "source"; $("meta").textContent = DATA.repoName + (DATA.head ? "  @ " + short(DATA.head) : ""); }
+    $("question").textContent = DATA.question || "";
+    $("summary").textContent = DATA.summary;
+  }
+
+  // ------------------------------------------------------------ graph
+  // Layers are side-by-side columns; the flow runs top to bottom by rank.
+  const NODE_W = 184, NODE_H = 52, GAP_X = 22, RANK_H = 100, LANE_PAD = 18, HEAD_H = 34;
+  const layout = { pos: new Map(), width: 0, height: 0, lanes: [] };
+
+  function computeLayout() {
+    // Rank = longest path from a source, ignoring edges that close a cycle.
+    const out = new Map(DATA.nodes.map((n) => [n.id, []]));
+    const valid = DATA.edges.filter((e) => byId.has(e.from) && byId.has(e.to) && e.from !== e.to);
+    const color = new Map(), forward = [];
+    const visit = (id) => { color.set(id, 1); for (const e of valid.filter((x) => x.from === id)) { const c = color.get(e.to) || 0; if (c === 1) continue; forward.push(e); if (c === 0) visit(e.to); } color.set(id, 2); };
+    const starts = [...DATA.path, ...DATA.nodes.map((n) => n.id)];
+    for (const id of starts) if (!color.get(id)) visit(id);
+    for (const e of forward) out.get(e.from).push(e.to);
+    const rank = new Map(DATA.nodes.map((n) => [n.id, 0]));
+    for (let i = 0; i < DATA.nodes.length; i++) for (const e of forward) if (rank.get(e.to) < rank.get(e.from) + 1) rank.set(e.to, rank.get(e.from) + 1);
+
+    // Squeeze out empty ranks so the picture stays compact.
+    const used = [...new Set(rank.values())].sort((a, b) => a - b);
+    for (const [id, r] of rank) rank.set(id, used.indexOf(r));
+
+    let x = 0;
+    layout.lanes = [];
+    for (const layer of DATA.layers) {
+      const members = DATA.nodes.filter((n) => n.layer === layer);
+      if (!members.length) continue;
+      const stacks = new Map();
+      members.sort((a, b) => (stepOf.has(a.id) ? stepOf.get(a.id) : 1e3) - (stepOf.has(b.id) ? stepOf.get(b.id) : 1e3));
+      for (const n of members) { const r = rank.get(n.id); const k = stacks.get(r) || 0; stacks.set(r, k + 1); layout.pos.set(n.id, { x: x + LANE_PAD + k * (NODE_W + GAP_X), y: HEAD_H + r * RANK_H }); }
+      const across = Math.max(...stacks.values());
+      const w = LANE_PAD * 2 + across * NODE_W + (across - 1) * GAP_X;
+      layout.lanes.push({ layer, x, w });
+      x += w;
+    }
+    layout.width = x;
+    layout.height = HEAD_H + (used.length - 1) * RANK_H + NODE_H + 24;
+  }
+
+  function trim(text, max) { return text.length > max ? text.slice(0, max - 1) + "\u2026" : text; }
+
+  function edgePath(a, b) {
+    if (b.y > a.y + 4) {
+      // Downward: bottom edge to top edge.
+      const sx = a.x + NODE_W / 2, sy = a.y + NODE_H, ex = b.x + NODE_W / 2, ey = b.y, dy = Math.max(24, (ey - sy) / 2);
+      return { d: `M${sx},${sy} C${sx},${sy + dy} ${ex},${ey - dy} ${ex},${ey}`, mx: (sx + ex) / 2, my: (sy + ey) / 2 };
+    }
+    if (Math.abs(b.y - a.y) <= 4) {
+      // Same rank: side to side.
+      const right = b.x > a.x, sx = right ? a.x + NODE_W : a.x, ex = right ? b.x : b.x + NODE_W, y = a.y + NODE_H / 2;
+      return { d: `M${sx},${y} C${(sx + ex) / 2},${y} ${(sx + ex) / 2},${y} ${ex},${y}`, mx: (sx + ex) / 2, my: y - 4 };
+    }
+    // Upward link: leave and enter on the right so it does not cross the boxes.
+    const sx = a.x + NODE_W, sy = a.y + NODE_H / 2, ex = b.x + NODE_W, ey = b.y + NODE_H / 2, out = Math.max(sx, ex) + 40;
+    return { d: `M${sx},${sy} C${out},${sy} ${out},${ey} ${ex},${ey}`, mx: out - 10, my: (sy + ey) / 2 };
+  }
+
+  const viewBox = { x: 0, y: 0, w: 100, h: 100 };
+  function setViewBox() { $("graph").setAttribute("viewBox", `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`); }
+  function fit() {
+    const box = $("graph").getBoundingClientRect(), pad = 24;
+    const w = layout.width + pad * 2, h = layout.height + pad * 2;
+    // Never blow a small graph up past 100%.
+    const scale = Math.max(1, w / Math.max(box.width, 1), h / Math.max(box.height, 1));
+    viewBox.w = box.width * scale; viewBox.h = box.height * scale;
+    // Center horizontally, pin to the top so the start of the flow is visible.
+    viewBox.x = -pad - (viewBox.w - w) / 2; viewBox.y = -pad;
+    setViewBox();
+  }
+
+  function isCritical(e) {
+    if (e.critical) return true;
+    const i = stepOf.get(e.from), j = stepOf.get(e.to);
+    return i != null && j != null && j === i + 1;
+  }
+
+  function drawGraph() {
+    const svg = $("graph");
+    svg.replaceChildren();
+    const defs = sv("defs");
+    for (const [id, varName] of [["arrow", "--edge"], ["arrow-hot", "--accent"]]) {
+      const m = sv("marker", { id, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" });
+      const p = sv("path", { d: "M1,1 L9,5 L1,9", fill: "none", "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round" });
+      p.style.stroke = `var(${varName})`; m.appendChild(p); defs.appendChild(m);
+    }
+    svg.appendChild(defs);
+    layout.lanes.forEach((lane, i) => {
+      if (i) svg.appendChild(sv("line", { class: "lane-rule", x1: lane.x, x2: lane.x, y1: 0, y2: layout.height }));
+      const t = sv("text", { class: "lane-label", x: lane.x + LANE_PAD, y: 12 }); t.textContent = lane.layer; svg.appendChild(t);
+    });
+
+    const edgeLayer = sv("g"), nodeLayer = sv("g");
+    svg.appendChild(edgeLayer); svg.appendChild(nodeLayer);
+    DATA.edges.forEach((e, i) => {
+      const a = layout.pos.get(e.from), b = layout.pos.get(e.to); if (!a || !b) return;
+      const hot = isCritical(e), g = sv("g", { class: "edge" + (hot ? " critical" : ""), "data-from": e.from, "data-to": e.to });
+      const { d, mx, my } = edgePath(a, b);
+      const p = sv("path", { d, "marker-end": `url(#${hot ? "arrow-hot" : "arrow"})` });
+      if (e.style === "dashed" || e.async) p.setAttribute("stroke-dasharray", "4 4");
+      g.appendChild(p);
+      if (e.label) { const t = sv("text", { x: mx, y: my - 5, "text-anchor": "middle" }); t.textContent = trim(e.label, 28); g.appendChild(t); }
+      edgeLayer.appendChild(g);
+    });
+    for (const n of DATA.nodes) {
+      const p = layout.pos.get(n.id);
+      const g = sv("g", { class: "node" + (stepOf.has(n.id) ? " on-path" : ""), transform: `translate(${p.x},${p.y})`, "data-id": n.id, tabindex: "0", role: "button" });
+      g.appendChild(sv("rect", { class: "box", width: NODE_W, height: NODE_H, rx: 7 }));
+      const label = sv("text", { class: "label", x: 12, y: 22 }); label.textContent = trim(n.label, 25); g.appendChild(label);
+      const base = n.file.split("/").pop();
+      const hasDelta = DATA.mode === "diff" && (n.added || n.removed);
+      const deltaLen = hasDelta ? (n.added ? String(n.added).length + 1 : 0) + (n.removed ? String(n.removed).length + 2 : 0) + 1 : 0;
+      const sub = sv("text", { class: "sub", x: 12, y: 40 }); sub.textContent = trim(`${base}:${n.lines[0]}-${n.lines[1]}`, 24 - deltaLen); g.appendChild(sub);
+      if (hasDelta) {
+        const da = sv("text", { class: "delta-add", x: NODE_W - 12, y: 40, "text-anchor": "end" });
+        const dd = sv("tspan", { class: "delta-del" }); dd.textContent = n.removed ? " \u2212" + n.removed : "";
+        da.textContent = n.added ? "+" + n.added : ""; da.appendChild(dd); g.appendChild(da);
+      }
+      if (stepOf.has(n.id)) {
+        g.appendChild(sv("circle", { class: "step", cx: NODE_W, cy: 0, r: 9 }));
+        const s = sv("text", { class: "step", x: NODE_W, y: 0.5 }); s.textContent = String(stepOf.get(n.id) + 1); g.appendChild(s);
+      }
+      const tip = sv("title"); tip.textContent = `${n.label}\n${n.file}:${n.lines[0]}-${n.lines[1]}\n\n${n.summary}`; g.appendChild(tip);
+      g.addEventListener("click", (ev) => { ev.stopPropagation(); selectNode(n.id); });
+      g.addEventListener("keydown", (ev) => { if (ev.key === "Enter") selectNode(n.id); });
+      g.addEventListener("mouseenter", () => focusNeighbours(n.id));
+      g.addEventListener("mouseleave", () => focusNeighbours(null));
+      nodeLayer.appendChild(g);
+    }
+  }
+
+  function focusNeighbours(id) {
+    const svg = $("graph");
+    const linked = new Set(id ? [id] : []);
+    if (id) for (const e of DATA.edges) { if (e.from === id) linked.add(e.to); if (e.to === id) linked.add(e.from); }
+    svg.querySelectorAll(".node").forEach((g) => g.classList.toggle("faded", !!id && !linked.has(g.dataset.id)));
+    svg.querySelectorAll(".edge").forEach((g) => g.classList.toggle("faded", !!id && g.dataset.from !== id && g.dataset.to !== id));
+  }
+
+  function setupPanZoom() {
+    const svg = $("graph");
+    let drag = null;
+    const toSvg = (cx, cy) => { const b = svg.getBoundingClientRect(); return { x: viewBox.x + ((cx - b.left) / b.width) * viewBox.w, y: viewBox.y + ((cy - b.top) / b.height) * viewBox.h }; };
+    svg.addEventListener("pointerdown", (e) => { if (e.target.closest(".node")) return; drag = { x: e.clientX, y: e.clientY, vx: viewBox.x, vy: viewBox.y }; svg.classList.add("dragging"); svg.setPointerCapture(e.pointerId); });
+    svg.addEventListener("pointermove", (e) => { if (!drag) return; const b = svg.getBoundingClientRect(); viewBox.x = drag.vx - ((e.clientX - drag.x) / b.width) * viewBox.w; viewBox.y = drag.vy - ((e.clientY - drag.y) / b.height) * viewBox.h; setViewBox(); });
+    svg.addEventListener("pointerup", () => { drag = null; svg.classList.remove("dragging"); });
+    svg.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      if (!e.ctrlKey && !e.metaKey && Math.abs(e.deltaX) + Math.abs(e.deltaY) < 60 && !Number.isInteger(e.deltaY)) {
+        // Trackpad two-finger scroll pans; pinch (ctrlKey) and wheel zoom.
+        const b = svg.getBoundingClientRect(); viewBox.x += (e.deltaX / b.width) * viewBox.w; viewBox.y += (e.deltaY / b.height) * viewBox.h; setViewBox(); return;
+      }
+      const p = toSvg(e.clientX, e.clientY), k = Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
+      viewBox.x = p.x - (p.x - viewBox.x) * k; viewBox.y = p.y - (p.y - viewBox.y) * k; viewBox.w *= k; viewBox.h *= k; setViewBox();
+    }, { passive: false });
+    $("fit").addEventListener("click", fit);
+    window.addEventListener("resize", fit);
+  }
+
+  // ------------------------------------------------------------ steps
+  function drawSteps() {
+    const nav = $("steps");
+    nav.replaceChildren();
+    if (!DATA.path.length) { nav.style.display = "none"; return; }
+    nav.appendChild(el("span", "label", "Critical path"));
+    const prev = el("button", "nav", "\u2039"); prev.title = "Previous step"; prev.onclick = () => stepBy(-1); nav.appendChild(prev);
+    DATA.path.forEach((id, i) => {
+      if (i) nav.appendChild(el("span", "arrow", "\u2192"));
+      const b = el("button", "step"); b.dataset.id = id; b.appendChild(el("b", null, String(i + 1))); b.appendChild(document.createTextNode(byId.get(id).label));
+      b.onclick = () => selectNode(id); nav.appendChild(b);
+    });
+    const next = el("button", "nav", "\u203a"); next.title = "Next step"; next.onclick = () => stepBy(1); nav.appendChild(next);
+  }
+  function stepBy(d) {
+    if (!DATA.path.length) return;
+    const i = state.node && stepOf.has(state.node) ? stepOf.get(state.node) : -1;
+    selectNode(DATA.path[Math.min(DATA.path.length - 1, Math.max(0, i + d))]);
+  }
+
+  // ----------------------------------------------------------- editor
+  const KW = {
+    python: "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case None True False self cls",
+    ts: "abstract as async await break case catch class const continue default delete do else enum export extends false finally for from function get if implements import in instanceof interface let new null of private protected public readonly return set static super switch this throw true try type typeof undefined var void while yield",
+    go: "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var nil true false",
+    rust: "as async await break const continue crate else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while",
+    sql: "select from where join left right inner outer on and or not insert into values update set delete create table alter add drop index primary key foreign references null default unique constraint as group by order having limit returning begin commit",
+    java: "abstract boolean break case catch class const continue default do double else enum extends final finally float for if implements import instanceof int interface long new null package private protected public return static super switch this throw throws try void while true false val var fun",
+    ruby: "def end class module if elsif else unless while until do return yield begin rescue ensure nil true false self require attr_reader attr_accessor",
+    elixir: "def defp defmodule do end fn case cond with if else unless receive true false nil import alias use require",
+    lua: "and break do else elseif end false for function if in local nil not or repeat return then true until while",
+    shell: "if then else elif fi for while do done case esac function in return export local",
+    c: "auto break case char const continue default do double else enum extern float for goto if int long return short signed sizeof static struct switch typedef union unsigned void volatile while class public private template namespace using new delete true false nullptr",
+  };
+  const KWSETS = {}; for (const k in KW) KWSETS[k] = new Set(KW[k].split(" "));
+  const LINE_COMMENT = { python: "#", ruby: "#", elixir: "#", shell: "#", yaml: "#", sql: "--", lua: "--", ts: "//", go: "//", rust: "//", java: "//", c: "//", swift: "//", css: null, json: null };
+  const BLOCK = { ts: ["/*", "*/"], go: ["/*", "*/"], rust: ["/*", "*/"], java: ["/*", "*/"], c: ["/*", "*/"], css: ["/*", "*/"], swift: ["/*", "*/"], sql: ["/*", "*/"], python: ['"""', '"""'] };
+
+  function highlightInto(td, text, lang, carry) {
+    // Small single-pass tokenizer: good enough to read, not a parser.
+    const kws = KWSETS[lang === "swift" ? "java" : lang] || new Set();
+    const lc = LINE_COMMENT[lang], blk = BLOCK[lang];
+    const push = (cls, s) => { if (!s) return; if (!cls) td.appendChild(document.createTextNode(s)); else td.appendChild(el("span", cls, s)); };
+    let i = 0;
+    if (carry.open) {
+      const end = text.indexOf(carry.open, 0);
+      if (end < 0) { push(carry.cls, text); return carry; }
+      push(carry.cls, text.slice(0, end + carry.open.length)); i = end + carry.open.length; carry = {};
+    }
+    let plain = "";
+    const flush = () => { push(null, plain); plain = ""; };
+    while (i < text.length) {
+      const ch = text[i], rest = text.slice(i);
+      if (blk && rest.startsWith(blk[0])) {
+        flush(); const end = text.indexOf(blk[1], i + blk[0].length);
+        const cls = blk[0] === '"""' ? "tok-s" : "tok-c";
+        if (end < 0) { push(cls, rest); return { open: blk[1], cls }; }
+        push(cls, text.slice(i, end + blk[1].length)); i = end + blk[1].length; continue;
+      }
+      if (lc && rest.startsWith(lc)) { flush(); push("tok-c", rest); return {}; }
+      if (ch === '"' || ch === "'" || ch === "`") {
+        flush(); let j = i + 1; while (j < text.length && text[j] !== ch) j += text[j] === "\\" ? 2 : 1;
+        push("tok-s", text.slice(i, j + 1)); i = j + 1; continue;
+      }
+      if (ch === "@" && /[A-Za-z_]/.test(text[i + 1] || "") && (lang === "python" || lang === "ts" || lang === "java")) {
+        flush(); const m = /^@[\w.]+/.exec(rest); push("tok-d", m[0]); i += m[0].length; continue;
+      }
+      if (/[0-9]/.test(ch) && !/[\w$]/.test(text[i - 1] || "")) {
+        flush(); const m = /^(0x[0-9a-fA-F_]+|[0-9][0-9_]*(\.[0-9_]+)?([eE][+-]?\d+)?)/.exec(rest); push("tok-n", m[0]); i += m[0].length; continue;
+      }
+      if (/[A-Za-z_$]/.test(ch)) {
+        const m = /^[A-Za-z_$][\w$]*/.exec(rest), w = m[0], after = text.slice(i + w.length);
+        flush();
+        const kw = lang === "sql" ? kws.has(w.toLowerCase()) : kws.has(w);
+        if (kw) push("tok-k", w);
+        else if (/^\s*\(/.test(after)) push("tok-f", w);
+        else if (/^[A-Z][a-z0-9]+[A-Za-z0-9]*$/.test(w) && lang !== "sql") push("tok-t", w);
+        else push(null, w);
+        i += w.length; continue;
+      }
+      plain += ch; i++;
+    }
+    flush();
+    return {};
+  }
+
+  function rowsFor(path, view) {
+    const f = DATA.files[path];
+    if (view === "diff") return f.rows.map((r) => ({ ...r }));
+    return f.lines.map((text, i) => ({ kind: "ctx", old: null, new: i + 1, text }));
+  }
+  function noteFor(f, r) {
+    if (r.kind === "del") return r.old != null ? f.oldNotes[String(r.old)] : null;
+    return r.new != null ? f.notes[String(r.new)] : null;
+  }
+
+  function openFile(path, opts) {
+    opts = opts || {};
+    const f = DATA.files[path];
+    if (!f) return;
+    if (!state.tabs.includes(path)) state.tabs.push(path);
+    const view = opts.view || (state.file === path && state.view) || f.view;
+    state.file = path; state.view = view;
+    drawTabs(); drawFileHead(opts.node); drawCode(opts.node, opts.line);
+  }
+
+  function drawTabs() {
+    const bar = $("tabs"); bar.replaceChildren();
+    for (const p of state.tabs) {
+      const b = el("button", p === state.file ? "active" : "", p.split("/").pop()); b.title = p;
+      b.onclick = () => openFile(p); bar.appendChild(b);
+    }
+  }
+
+  function drawFileHead(node) {
+    const f = DATA.files[state.file], head = $("filehead"); head.replaceChildren();
+    const path = el("div", "path"); path.appendChild(el("span", null, state.file));
+    if (f.view === "diff") {
+      const counts = el("span", "counts"); counts.appendChild(el("span", "a", "+" + f.added)); counts.appendChild(document.createTextNode(" ")); counts.appendChild(el("span", "d", "\u2212" + f.removed)); path.appendChild(counts);
+      const seg = el("span", "seg");
+      for (const [v, label] of [["diff", "Diff"], ["source", "File"]]) { const b = el("button", state.view === v ? "on" : "", label); b.onclick = () => openFile(state.file, { view: v, node: node }); seg.appendChild(b); }
+      path.appendChild(seg);
+    }
+    head.appendChild(path);
+    if (f.summary) head.appendChild(el("div", "about", f.summary));
+    if (node && node.file === state.file) head.appendChild(el("div", "node-about", `${node.label} \u00b7 lines ${node.lines[0]}\u2013${node.lines[1]} \u00b7 ${node.summary}`));
+  }
+
+  function drawCode(node, focusLine) {
+    const f = DATA.files[state.file], wrap = $("code"), table = el("table");
+    const rows = rowsFor(state.file, state.view), diff = state.view === "diff";
+    const range = node && node.file === state.file ? node.lines : null;
+    let carry = {}, firstInRange = null, target = null;
+    for (const r of rows) {
+      const tr = el("tr", r.kind);
+      if (r.kind === "hunk") { const td = el("td", null, r.text); td.colSpan = diff ? 4 : 3; tr.appendChild(td); table.appendChild(tr); carry = {}; continue; }
+      if (diff) { tr.appendChild(el("td", "num", r.old == null ? "" : String(r.old))); }
+      tr.appendChild(el("td", "num", r.new == null ? "" : String(r.new)));
+      tr.appendChild(el("td", "mark", r.kind === "add" ? "+" : r.kind === "del" ? "\u2212" : ""));
+      const src = el("td", "src"); carry = highlightInto(src, r.text, f.lang, carry);
+      const note = noteFor(f, r);
+      if (note) { tr.classList.add("noted"); src.appendChild(el("span", "ghost", note)); }
+      tr.appendChild(src);
+      const line = r.new != null ? r.new : r.old;
+      tr.dataset.line = String(line); tr.dataset.side = r.kind === "del" ? "old" : "new";
+      if (range && r.new != null && r.new >= range[0] && r.new <= range[1]) { tr.classList.add("in-range"); if (!firstInRange) firstInRange = tr; }
+      if (focusLine != null && r.new === focusLine) target = tr;
+      tr.addEventListener("click", () => selectLine(tr, f, r));
+      table.appendChild(tr);
+    }
+    wrap.replaceChildren(table);
+    const anchor = target || firstInRange;
+    if (anchor) { anchor.scrollIntoView({ block: "center" }); }
+    else if (!rows.length) wrap.replaceChildren(el("div", "empty", "This file is empty at this commit."));
+    // Open on the first note inside the focused range so its one-liner shows right away.
+    const firstNote = anchor && [...table.querySelectorAll("tr.noted")].find((tr) => !range || tr.classList.contains("in-range"));
+    if (firstNote && !target) firstNote.click(); else if (target) target.click(); else showNote(null);
+  }
+
+  function selectLine(tr, f, r) {
+    $("code").querySelectorAll("tr.selected").forEach((x) => x.classList.remove("selected"));
+    tr.classList.add("selected");
+    state.line = tr;
+    showNote({ line: r.kind === "del" ? r.old : r.new, side: r.kind === "del" ? "old" : "new", text: noteFor(f, r) });
+  }
+
+  function showNote(n) {
+    const bar = $("notebar"); bar.replaceChildren();
+    if (!state.file) { bar.appendChild(el("span", "what none", "Pick a box or a step to start.")); return; }
+    if (n) bar.appendChild(el("span", "where", `${n.side === "old" ? "old " : ""}L${n.line}`));
+    bar.appendChild(el("span", "what" + (n && n.text ? "" : " none"), n && n.text ? n.text : n ? "No note on this line. Lines with a dot have one." : "Click a line to see what it does."));
+    const nav = el("span", "nav");
+    const p = el("button", null, "\u2039 note"), x = el("button", null, "note \u203a");
+    p.onclick = () => jumpNote(-1); x.onclick = () => jumpNote(1); nav.appendChild(p); nav.appendChild(x); bar.appendChild(nav);
+  }
+
+  function jumpNote(d) {
+    const notes = [...$("code").querySelectorAll("tr.noted")]; if (!notes.length) return;
+    const all = [...$("code").querySelectorAll("tr")], cur = state.line ? all.indexOf(state.line) : -1;
+    const next = d > 0 ? notes.find((t) => all.indexOf(t) > cur) || notes[0] : [...notes].reverse().find((t) => all.indexOf(t) < cur) || notes[notes.length - 1];
+    next.click(); next.scrollIntoView({ block: "center" });
+  }
+
+  // ------------------------------------------------------- selection
+  function selectNode(id) {
+    const n = byId.get(id); if (!n) return;
+    state.node = id;
+    $("graph").querySelectorAll(".node").forEach((g) => g.classList.toggle("selected", g.dataset.id === id));
+    $("steps").querySelectorAll(".step").forEach((b) => b.classList.toggle("active", b.dataset.id === id));
+    // Each step opens in its file's natural view (the diff for a changed file).
+    openFile(n.file, { node: n, view: DATA.files[n.file].view });
+    drawDetail(n);
+    try { history.replaceState(null, "", "#" + encodeURIComponent(id)); } catch (e) {}
+  }
+
+  // ------------------------------------------------------- detail panel
+  function jumpToLine(n, line) {
+    const f = DATA.files[n.file];
+    // An unchanged line is not in the diff hunks, so show it in the full file.
+    const inDiff = f.view === "diff" && f.rows.some((r) => r.new === line);
+    openFile(n.file, { node: n, line, view: f.view === "diff" && !inDiff ? "source" : undefined });
+  }
+
+  function inline(parent, text, n) {
+    const re = /`([^`]+)`|\bL(\d+)\b/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+      if (m[1] != null) parent.appendChild(el("code", null, m[1]));
+      else { const line = Number(m[2]), b = el("button", "lref", m[0]); b.title = `Show ${n.file.split("/").pop()}:${line}`; b.onclick = () => jumpToLine(n, line); parent.appendChild(b); }
+      last = re.lastIndex;
+    }
+    if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+  }
+
+  function richText(parent, text, n) {
+    for (const block of text.split(/\n\s*\n/)) {
+      const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+      if (!lines.length) continue;
+      if (lines.every((l) => /^[-*] /.test(l))) {
+        const ul = el("ul");
+        for (const l of lines) { const li = el("li"); inline(li, l.slice(2), n); ul.appendChild(li); }
+        parent.appendChild(ul);
+      } else { const p = el("p"); inline(p, lines.join(" "), n); parent.appendChild(p); }
+    }
+  }
+
+  function drawDetail(n) {
+    const box = $("detail"); box.replaceChildren();
+    const i = stepOf.get(n.id), head = el("div", "dhead");
+    head.appendChild(el("span", "kicker", (i != null ? `Step ${i + 1} of ${DATA.path.length} \u00b7 ` : "") + n.layer));
+    if (DATA.path.length) {
+      const nav = el("span", "dnav"), cur = i != null ? i : -1;
+      const prev = el("button", null, "\u2039 Prev"), next = el("button", null, "Next \u203a");
+      prev.disabled = cur <= 0; next.disabled = cur >= DATA.path.length - 1;
+      prev.onclick = () => stepBy(-1); next.onclick = () => stepBy(1);
+      nav.appendChild(prev); nav.appendChild(next); head.appendChild(nav);
+    }
+    box.appendChild(head);
+    box.appendChild(el("h2", null, n.label));
+    const loc = el("button", "loc", `${n.file}:${n.lines[0]}-${n.lines[1]}`); loc.title = "Show these lines";
+    loc.onclick = () => openFile(n.file, { node: n }); box.appendChild(loc);
+    const body = el("div", "body"); richText(body, n.detail || n.summary, n); box.appendChild(body);
+    const ins = DATA.edges.filter((e) => e.to === n.id && byId.has(e.from)), outs = DATA.edges.filter((e) => e.from === n.id && byId.has(e.to));
+    if (ins.length || outs.length) {
+      const links = el("div", "links");
+      const add = (prefix, e, other) => {
+        const span = el("span"); span.appendChild(el("em", null, prefix + " "));
+        const b = el("button", null, byId.get(other).label); b.onclick = () => selectNode(other); span.appendChild(b);
+        if (e.label) span.appendChild(el("em", null, " \u00b7 " + e.label));
+        links.appendChild(span);
+      };
+      for (const e of ins) add("\u2190 from", e, e.from);
+      for (const e of outs) add("\u2192 to", e, e.to);
+      box.appendChild(links);
+    }
+    box.scrollTop = 0;
+  }
+
+  function store(key, value) { try { localStorage.setItem(key, value); } catch (e) {} }
+  function load(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+
+  function setSwapped(on) { $("main").classList.toggle("swapped", on); store("code-map-swapped", on ? "1" : "0"); requestAnimationFrame(fit); }
+  function setDetail(on) { document.querySelector(".left").classList.toggle("detail-hidden", !on); $("toggle-detail").classList.toggle("on", on); store("code-map-detail", on ? "1" : "0"); requestAnimationFrame(fit); }
+
+  function setupPanels() {
+    setSwapped(load("code-map-swapped") === "1");
+    setDetail(load("code-map-detail") !== "0");
+    const h = load("code-map-detail-h"); if (h) document.querySelector(".left").style.setProperty("--detail-h", h);
+    $("swap").onclick = () => setSwapped(!$("main").classList.contains("swapped"));
+    $("toggle-detail").onclick = () => setDetail(document.querySelector(".left").classList.contains("detail-hidden"));
+    const r = $("hresizer"), left = document.querySelector(".left");
+    r.addEventListener("pointerdown", (e) => {
+      r.setPointerCapture(e.pointerId);
+      const steps = $("steps").getBoundingClientRect().height;
+      const move = (ev) => { const b = left.getBoundingClientRect(); const px = Math.min(b.height * 0.75, Math.max(90, b.bottom - steps - ev.clientY)); left.style.setProperty("--detail-h", px + "px"); };
+      const up = () => { r.removeEventListener("pointermove", move); r.removeEventListener("pointerup", up); store("code-map-detail-h", left.style.getPropertyValue("--detail-h")); fit(); };
+      r.addEventListener("pointermove", move); r.addEventListener("pointerup", up);
+    });
+  }
+
+  function setupKeys() {
+    document.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "SELECT") return;
+      if (e.key === "ArrowRight" || e.key === "j") { stepBy(1); e.preventDefault(); }
+      else if (e.key === "ArrowLeft" || e.key === "k") { stepBy(-1); e.preventDefault(); }
+      else if (e.key === "]") jumpNote(1);
+      else if (e.key === "[") jumpNote(-1);
+      else if (e.key === "f") fit();
+      else if (e.key === "s") setSwapped(!$("main").classList.contains("swapped"));
+      else if (e.key === "e") setDetail(document.querySelector(".left").classList.contains("detail-hidden"));
+    });
+  }
+
+  function setupResizer() {
+    const r = $("resizer"), main = $("main");
+    r.addEventListener("pointerdown", (e) => {
+      r.setPointerCapture(e.pointerId);
+      const move = (ev) => {
+        const b = main.getBoundingClientRect(), x = ((ev.clientX - b.left) / b.width) * 100;
+        const graphSide = main.classList.contains("swapped") ? 100 - x : x;
+        main.style.setProperty("--left", Math.min(80, Math.max(25, graphSide)) + "%");
+      };
+      const up = () => { r.removeEventListener("pointermove", move); r.removeEventListener("pointerup", up); fit(); };
+      r.addEventListener("pointermove", move); r.addEventListener("pointerup", up);
+    });
+  }
+
+  setupThemes(); setupHeader(); computeLayout(); drawGraph(); drawSteps(); setupPanZoom(); setupKeys(); setupResizer(); setupPanels();
+  requestAnimationFrame(fit);
+  showNote(null);
+  const fromHash = decodeURIComponent((location.hash || "").slice(1));
+  selectNode(byId.has(fromHash) ? fromHash : DATA.path[0] || DATA.nodes[0].id);
+})();
+</script>
+</body>
+</html>
