@@ -114,6 +114,18 @@ def map_context(payload: dict, html_path: Path) -> str:
         for i, n in enumerate(steps, 1)
     )
     files = "\n".join(f"- {path}" for path in payload.get("files") or {})
+    stack = payload.get("stack") or {}
+    stack_text = ""
+    if stack.get("items"):
+        rows = "\n".join(
+            f"{i}. !{it.get('iid')} {it.get('title', '')} ({it.get('state', '?')})" + (" <- this one" if i - 1 == stack.get("index") else "")
+            for i, it in enumerate(stack["items"], 1)
+        )
+        stack_text = (
+            f"\nThis is MR {stack.get('index', 0) + 1} of {len(stack['items'])} in the stack \"{stack.get('title', '')}\". "
+            "Each MR is diffed against the one below it, so this map shows only this MR's own change. "
+            "When the user asks about another MR, say which one the answer is about.\n\n" + rows + "\n"
+        )
     return f"""# Code map chat
 
 The user is reading an interactive code map and is asking you about it from a chat window on that page.
@@ -128,7 +140,7 @@ Numbered path:
 
 Files on the map:
 {files or '(none)'}
-
+{stack_text}
 How to answer:
 - You are read-only here: read, grep, find, and ls only. Do not suggest that you changed anything.
 - Read the code before you answer, at the commit above. In diff mode, `git diff` is not available to you, so read the files.
@@ -137,11 +149,11 @@ How to answer:
 """
 
 
-def page_config(token: str, profile: str, zoom_of=None) -> dict:
-    """What the page needs from the server: the API token, the profile, and Firefox's zoom here."""
+def page_config(token: str, profile: str, zoom_of=None, page: str = "") -> dict:
+    """What the page needs from the server: the API token, the profile, Firefox's zoom here, and its page name."""
     if zoom_of is None:
         zoom_of = _prefs_module().firefox_zoom
-    return {"token": token, "profile": profile, "browserZoom": zoom_of("127.0.0.1")}
+    return {"token": token, "profile": profile, "browserZoom": zoom_of("127.0.0.1"), "page": page}
 
 
 def inject_bridge(html: str, config: dict) -> str:
@@ -259,38 +271,17 @@ class Chat:
             self.cond.notify_all()
 
 
-class CodeMapServer(ThreadingHTTPServer):
-    daemon_threads = True
+class Page:
+    """One served map: its HTML file, its payload, and the repository at its commit."""
 
-    def __init__(
-        self, address, handler, *, html_path: Path, profile: str, pi_bin: str, token: str, home: Path,
-        model: str = DEFAULT_MODEL, thinking: str = DEFAULT_THINKING,
-    ):
-        super().__init__(address, handler)
+    def __init__(self, name: str, html_path: Path):
+        self.name = name
         self.html_path = html_path
-        self.profile = profile
-        self.pi_bin = pi_bin
-        self.token = token
-        self.home = home
-        self.model = model
-        self.thinking = thinking
         self.payload = _extract_payload(html_path.read_text())
         self.repo = Path(self.payload.get("repo") or ".")
         self.ref = self.payload.get("head") or None
         self._files: list[str] | None = None
-        self.chats: dict[str, Chat] = {}
-        self.lock = threading.Lock()
-        self.last_activity = time.time()
-        self.active_streams = 0
 
-    @property
-    def origin(self) -> str:
-        return f"http://127.0.0.1:{self.server_address[1]}"
-
-    def url(self) -> str:
-        return f"{self.origin}/?t={self.token}"
-
-    # ------------------------------------------------------- repository
     def _git(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, check=False)
 
@@ -331,13 +322,61 @@ class CodeMapServer(ThreadingHTTPServer):
         matches.sort(key=lambda m: ("test" in m["path"].lower(), len(m["path"]), m["line"]))
         return matches[:20]
 
-    def start_chat(self, title: str) -> Chat:
-        repo = Path(self.payload.get("repo") or ".")
+
+def load_pages(target: Path) -> tuple[dict[str, Page], list[str]]:
+    """A single map file, or a render-stack folder with one page per MR (in stack order)."""
+    target = Path(target).resolve()
+    if target.is_dir():
+        manifest = target / "stack.json"
+        if not manifest.is_file():
+            raise ValueError(f"{target} is a folder without stack.json; pass a map's index.html or a render-stack folder")
+        order = [item["dir"] for item in json.loads(manifest.read_text()).get("items", [])]
+        pages = {name: Page(name, target / name / "index.html") for name in order}
+        return pages, order
+    return {"": Page("", target)}, [""]
+
+
+class CodeMapServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(
+        self, address, handler, *, html_path: Path, profile: str, pi_bin: str, token: str, home: Path,
+        model: str = DEFAULT_MODEL, thinking: str = DEFAULT_THINKING,
+    ):
+        super().__init__(address, handler)
+        self.pages, self.order = load_pages(html_path)
+        self.profile = profile
+        self.pi_bin = pi_bin
+        self.token = token
+        self.home = home
+        self.model = model
+        self.thinking = thinking
+        self.chats: dict[str, Chat] = {}
+        self.lock = threading.Lock()
+        self.last_activity = time.time()
+        self.active_streams = 0
+
+    @property
+    def is_stack(self) -> bool:
+        return self.order != [""]
+
+    @property
+    def origin(self) -> str:
+        return f"http://127.0.0.1:{self.server_address[1]}"
+
+    def url(self) -> str:
+        return f"{self.origin}/?t={self.token}"
+
+    def page(self, name: str) -> Page | None:
+        return self.pages.get(name)
+
+    def start_chat(self, page: Page, title: str) -> Chat:
+        repo = page.repo
         if not repo.is_dir():
             raise RuntimeError(f"the map's repository {repo} is not on this machine")
         fd, name = tempfile.mkstemp(prefix="code-map-context-", suffix=".md")
         with os.fdopen(fd, "w") as f:
-            f.write(map_context(self.payload, self.html_path))
+            f.write(map_context(page.payload, page.html_path))
         env = child_env(dict(os.environ), self.profile, self.home)
         proc = subprocess.Popen(
             pi_command(self.pi_bin, f"Code map: {title}", Path(name), self.model, self.thinking),
@@ -427,6 +466,10 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("expected a JSON object")
         return data
 
+    def _page(self) -> Page | None:
+        """The page that sent the request; a single map has one page named ""."""
+        return self.server.page(self.headers.get("X-Code-Map-Page", ""))
+
     def _chat(self, chat_id: str) -> Chat | None:
         return self.server.chats.get(chat_id)
 
@@ -434,24 +477,44 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         self.server.last_activity = time.time()
         path = urlparse(self.path).path
+        parts = path.strip("/").split("/")
+        page_name = None
         if path == "/":
+            page_name = ""
+        elif len(parts) == 1 and parts[0] in self.server.pages and path.endswith("/"):
+            page_name = parts[0]
+        elif len(parts) == 2 and parts[0] in self.server.pages and parts[1] == "index.html":
+            page_name = parts[0]
+        elif len(parts) == 1 and parts[0].startswith("mr-"):
+            return self._send(404, b"No such MR in this stack.", "text/plain")
+        if page_name is not None:
             if not self._query_token_ok():
                 return self._send(403, b"Open the address that code_map.py serve printed.", "text/plain")
-            config = page_config(self.server.token, self.server.profile)
-            html = inject_bridge(self.server.html_path.read_text(), config)
+            if page_name == "" and self.server.is_stack:
+                # A stack opens on its first MR.
+                self.send_response(302)
+                self.send_header("Location", f"/{self.server.order[0]}/?t={self.server.token}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            page = self.server.page(page_name)
+            config = page_config(self.server.token, self.server.profile, page=page_name)
+            html = inject_bridge(page.html_path.read_text(), config)
             return self._send(200, html.encode(), "text/html; charset=utf-8")
-        parts = path.strip("/").split("/")
         if parts[:1] == ["api"] and len(parts) == 2:
             if not hmac.compare_digest(self.headers.get("X-Code-Map-Token", ""), self.server.token):
                 return self._json(403, {"error": "forbidden"})
             query = parse_qs(urlparse(self.path).query)
             if parts[1] == "prefs":
                 return self._json(200, _prefs_module().load_prefs())
+            page = self._page()
+            if page is None:
+                return self._json(404, {"error": "no such page in this stack"})
             if parts[1] == "files":
-                return self._json(200, {"files": self.server.files()})
+                return self._json(200, {"files": page.files()})
             if parts[1] == "file":
                 file_path = (query.get("path") or [""])[0]
-                lines = self.server.read(file_path)
+                lines = page.read(file_path)
                 if lines is None:
                     return self._json(404, {"error": "no such file at this commit"})
                 return self._json(200, {"path": file_path, "lines": lines, "lang": _language(file_path)})
@@ -459,7 +522,7 @@ class Handler(BaseHTTPRequestHandler):
                 name = (query.get("name") or [""])[0]
                 if not IDENTIFIER.match(name):
                     return self._json(400, {"error": "not an identifier"})
-                return self._json(200, {"name": name, "matches": self.server.definitions(name)})
+                return self._json(200, {"name": name, "matches": page.definitions(name)})
         if len(parts) == 4 and parts[:2] == ["api", "chat"] and parts[3] == "events":
             if not self._query_token_ok():
                 return self._json(403, {"error": "forbidden"})
@@ -482,7 +545,10 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["api", "prefs"]:
                 return self._json(200, _prefs_module().save_prefs(body))
             if parts == ["api", "chat"]:
-                chat = self.server.start_chat(str(body.get("title") or "question")[:120])
+                page = self._page()
+                if page is None:
+                    return self._json(404, {"error": "no such page in this stack"})
+                chat = self.server.start_chat(page, str(body.get("title") or "question")[:120])
                 return self._json(200, {"id": chat.id, "profile": self.server.profile})
             if len(parts) == 4 and parts[:2] == ["api", "chat"]:
                 chat_id, action = parts[2], parts[3]
@@ -574,6 +640,8 @@ def serve(
         html_path, profile=profile, port=port, pi_bin=os.environ.get("CODE_MAP_PI_BIN", "pi"),
         model=model, thinking=thinking,
     )
+    if server.is_stack:
+        print(f"Serving a stack of {len(server.order)} MRs.", flush=True)
     url = server.url()
     print(f"Code map with Ask Pi ({server.profile}, {model}, {thinking} thinking): {url}", flush=True)
     print(f"Stop it with Ctrl-C. It also stops, with every Pi it started, after {idle_minutes} minutes "

@@ -63,13 +63,13 @@
     clearTimeout(t._timer); t._timer = setTimeout(() => t.classList.remove("on"), 2600);
   }
   async function api(path) {
-    const r = await fetch(path, { headers: { "X-Code-Map-Token": BRIDGE.token } });
+    const r = await fetch(path, { headers: { "X-Code-Map-Token": BRIDGE.token, "X-Code-Map-Page": BRIDGE.page || "" } });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || r.statusText);
     return d;
   }
   async function post(path, body) {
-    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Code-Map-Token": BRIDGE.token }, body: JSON.stringify(body || {}) });
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Code-Map-Token": BRIDGE.token, "X-Code-Map-Page": BRIDGE.page || "" }, body: JSON.stringify(body || {}) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || r.statusText);
     return d;
@@ -650,6 +650,7 @@
   }
   async function defaultItems() {
     const items = [], seen = new Set();
+    if (STACK) STACK.items.forEach((it, i) => { if (i !== STACK.index) items.push({ key: `!${it.iid} ${it.title}`, label: `!${it.iid} ${it.title}`, detail: `MR ${i + 1} of ${STACK.items.length}`, kind: "MR", run: () => { location.href = stackHref(it); } }); });
     for (const n of DATA.nodes) items.push({ key: `${n.label} ${n.file}`, label: n.label, detail: `${n.file}:${n.lines[0]}-${n.lines[1]}`, kind: "box", run: () => CM.selectNode(n.id) });
     for (const path of Object.keys(DATA.files)) { seen.add(path); items.push({ key: path, path, kind: "map", run: () => openAt(path, null) }); }
     for (const path of await loadRepoFiles()) if (!seen.has(path)) items.push({ key: path, path, kind: "", run: () => openAt(path, null) });
@@ -986,6 +987,84 @@
     return w;
   }
 
+  // ------------------------------------------------------------ MR stacks
+  // A map rendered by render-stack carries the whole stack. The bar pages through it: each MR is its
+  // own page, diffed against the MR below it.
+  const STACK = DATA.stack || null;
+  function stackHref(item) {
+    return BRIDGE ? `/${item.dir}/?t=${encodeURIComponent(BRIDGE.token)}` : `../${item.dir}/index.html`;
+  }
+  function goStack(delta) {
+    if (!STACK) return;
+    const next = STACK.items[STACK.index + delta];
+    if (next) location.href = stackHref(next); else toast(delta < 0 ? "This is the first MR of the stack." : "This is the last MR of the stack.");
+  }
+  function stateChips(parent, item) {
+    const chip = (cls, text, title) => { const c = el("span", "chip " + cls, text); if (title) c.title = title; parent.appendChild(c); };
+    if (item.draft) chip("draft", "draft");
+    chip(item.state === "merged" ? "ok" : item.state === "opened" ? "open" : "muted", item.state || "?");
+    if (item.pipeline) chip(item.pipeline === "success" ? "ok" : item.pipeline === "failed" ? "bad" : "muted", "CI " + item.pipeline);
+    if (item.open_threads) chip("warn", `${item.open_threads} open thread${item.open_threads === 1 ? "" : "s"}`);
+  }
+  function setupStack() {
+    if (!STACK) return;
+    const item = STACK.items[STACK.index], n = STACK.items.length;
+    const bar = el("nav", "cm-stack"); bar.setAttribute("aria-label", "MR stack");
+    bar.appendChild(el("span", "label", "Stack"));
+    bar.appendChild(el("span", "name", STACK.title));
+    const prev = el("button", "nav", "\u2039"); prev.title = "Previous MR (<)"; prev.disabled = STACK.index === 0; prev.onclick = () => goStack(-1);
+    const next = el("button", "nav", "\u203a"); next.title = "Next MR (>)"; next.disabled = STACK.index === n - 1; next.onclick = () => goStack(1);
+    bar.appendChild(prev);
+    bar.appendChild(el("span", "pos", `MR ${STACK.index + 1} of ${n}`));
+    bar.appendChild(next);
+    const link = el("a", "iid", "!" + item.iid); link.href = item.url || "#"; link.target = "_blank"; link.rel = "noopener"; link.title = "Open on GitLab";
+    bar.appendChild(link);
+    bar.appendChild(el("span", "title", item.title));
+    const parentItem = STACK.items[STACK.index - 1];
+    if (item.parent && parentItem && item.parent !== parentItem.iid) bar.appendChild(el("span", "chip muted", `stacked on !${item.parent}`));
+    stateChips(bar, item);
+    bar.appendChild(el("span", "spacer"));
+    const all = el("button", "all", `All ${n} MRs \u25be`); bar.appendChild(all);
+    let list = null;
+    all.onclick = (e) => {
+      e.stopPropagation();
+      if (list) { list.remove(); list = null; return; }
+      list = el("div", "cm-stacklist");
+      STACK.items.forEach((it, i) => {
+        const row = el("a", "row" + (i === STACK.index ? " on" : "")); row.href = stackHref(it);
+        row.appendChild(el("span", "num", String(i + 1)));
+        row.appendChild(el("span", "iid", "!" + it.iid));
+        const text = el("span", "text");
+        text.appendChild(el("span", "t", it.title));
+        if (it.summary) text.appendChild(el("span", "s", it.summary));
+        if (it.parent && STACK.items[i - 1] && it.parent !== STACK.items[i - 1].iid) text.appendChild(el("span", "s", `stacked on !${it.parent}`));
+        row.appendChild(text);
+        row.appendChild(el("code", "head", it.head || ""));
+        const chips = el("span", "chips"); stateChips(chips, it); row.appendChild(chips);
+        list.appendChild(row);
+      });
+      document.body.appendChild(list);
+      const r = all.getBoundingClientRect();
+      list.style.top = r.bottom / scale + 6 + "px";
+      list.style.left = Math.max(12, Math.min(viewport().w - 720, r.right / scale - 700)) + "px";
+      setTimeout(() => document.addEventListener("click", function off(ev) {
+        if (list && !list.contains(ev.target)) { list.remove(); list = null; }
+        document.removeEventListener("click", off);
+      }), 0);
+    };
+    const app = document.querySelector(".app");
+    app.insertBefore(bar, document.getElementById("main"));
+    app.style.gridTemplateRows = "auto auto 1fr";
+    document.title = `!${item.iid} \u00b7 ${DATA.title}`;
+  }
+  document.addEventListener("keydown", (e) => {
+    if (!STACK || e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target;
+    if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable || overlay) return;
+    if (e.key === "<" || e.key === ">") { e.preventDefault(); e.stopImmediatePropagation(); goStack(e.key === "<" ? -1 : 1); }
+  }, true);
+
+  setupStack();
   setupPrefs();
   // The first file was drawn before this script ran, so sync the cursor with it now.
   if (state.file) onDrawn();

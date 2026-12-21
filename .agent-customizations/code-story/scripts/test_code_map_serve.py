@@ -72,7 +72,7 @@ def _payload_html() -> str:
 class InjectTests(unittest.TestCase):
     def test_page_config_carries_the_browser_zoom_for_its_address(self) -> None:
         config = code_map_serve.page_config("tok", "pi", lambda host: 2.0)
-        self.assertEqual(config, {"token": "tok", "profile": "pi", "browserZoom": 2.0})
+        self.assertEqual(config, {"token": "tok", "profile": "pi", "browserZoom": 2.0, "page": ""})
 
     def test_bridge_config_is_injected_before_the_payload_and_cannot_close_the_script(self) -> None:
         html = code_map_serve.inject_bridge(_payload_html(), {"token": "t</script>x", "profile": "pi"})
@@ -124,6 +124,17 @@ class CommandTests(unittest.TestCase):
         self.assertIn("--no-mcp", cmd)
         self.assertEqual(cmd[cmd.index("--name") + 1], "Ask about X")
         self.assertEqual(cmd[cmd.index("--append-system-prompt") + 1], "/tmp/ctx.md")
+
+    def test_map_context_places_a_stacked_mr_in_its_stack(self) -> None:
+        payload = code_map.extract_payload(_payload_html())
+        payload["stack"] = {"title": "Dropbox Sign", "index": 1, "items": [
+            {"iid": 1, "title": "API client", "state": "merged"},
+            {"iid": 2, "title": "OAuth client", "state": "opened"},
+            {"iid": 3, "title": "Provider", "state": "opened"}]}
+        text = code_map_serve.map_context(payload, Path("/tmp/x.html"))
+        self.assertIn("MR 2 of 3 in the stack \"Dropbox Sign\"", text)
+        self.assertIn("!1 API client (merged)", text)
+        self.assertIn("this one", text)
 
     def test_map_context_names_the_map_repo_and_commit(self) -> None:
         payload = code_map.extract_payload(_payload_html())
@@ -356,6 +367,73 @@ class PrefsServerTests(ServerCase):
     def test_prefs_post_needs_the_token(self) -> None:
         status, _ = self.request("POST", "/api/prefs", {"theme": "nord"})
         self.assertEqual(status, 403)
+
+
+class StackServerTests(unittest.TestCase):
+    """A served stack folder: one page per MR, each reading the repository at its own commit."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        repo = root / "repo"
+        repo.mkdir()
+        for args in (["init", "-q"], ["config", "user.email", "t@e.x"], ["config", "user.name", "T"]):
+            code_map._git(repo, *args)
+        (repo / "a.py").write_text("x = 1\n")
+        code_map._git(repo, "add", "."); code_map._git(repo, "commit", "-q", "-m", "one")
+        self.one = code_map._git(repo, "rev-parse", "HEAD").stdout.strip()
+        (repo / "a.py").write_text("x = 2\n")
+        code_map._git(repo, "commit", "-q", "-am", "two")
+        self.two = code_map._git(repo, "rev-parse", "HEAD").stdout.strip()
+        self.dir = root / "stack"
+        items = []
+        for name, head in (("mr-1", self.one), ("mr-2", self.two)):
+            (self.dir / name).mkdir(parents=True)
+            payload = {"title": name, "summary": "s", "repo": str(repo), "mode": "source", "head": head,
+                       "nodes": [], "path": [], "files": {}}
+            (self.dir / name / "index.html").write_text(
+                f'<html><body><script type="application/json" id="code-map-data">{json.dumps(payload)}</script></body></html>'
+            )
+            items.append({"iid": int(name[3:]), "dir": name})
+        (self.dir / "stack.json").write_text(json.dumps({"title": "Stack", "items": items}))
+        self.server = code_map_serve.make_server(self.dir, port=0, pi_bin="false", token="tok")
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown_all()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+    def get(self, path: str, headers: dict | None = None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request("GET", path, headers=headers or {})
+        resp = conn.getresponse()
+        body = resp.read()
+        conn.close()
+        return resp.status, resp.getheader("Location"), body
+
+    def test_the_root_goes_to_the_first_mr(self) -> None:
+        status, location, _ = self.get("/?t=tok")
+        self.assertEqual(status, 302)
+        self.assertEqual(location, "/mr-1/?t=tok")
+
+    def test_each_mr_page_is_served_with_its_page_name(self) -> None:
+        status, _, body = self.get("/mr-2/?t=tok")
+        self.assertEqual(status, 200)
+        self.assertIn(b'"page": "mr-2"', body)
+        status, _, _ = self.get("/mr-3/?t=tok")
+        self.assertEqual(status, 404)
+
+    def test_file_reads_use_the_commit_of_the_page_that_asks(self) -> None:
+        for page, value in (("mr-1", "x = 1"), ("mr-2", "x = 2")):
+            status, _, body = self.get("/api/file?path=a.py", {"X-Code-Map-Token": "tok", "X-Code-Map-Page": page})
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["lines"], [value])
+
+    def test_an_unknown_page_header_is_refused(self) -> None:
+        status, _, _ = self.get("/api/files", {"X-Code-Map-Token": "tok", "X-Code-Map-Page": "mr-9"})
+        self.assertEqual(status, 404)
 
 
 class CliTests(unittest.TestCase):

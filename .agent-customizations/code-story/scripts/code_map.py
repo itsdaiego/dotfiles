@@ -14,7 +14,10 @@ Commands:
   render SPEC --out FILE      validate, then write the HTML page
   scan   REPO [--under DIR]   print a file-level import graph as JSON
   themes                      list the available theme slugs
-  serve  HTML [--profile pi]  serve a rendered map on localhost with Ask Pi chat windows
+  serve  HTML|DIR [--profile] serve a map, or a rendered stack folder, with Ask Pi chat windows
+  mrs    --project P [filters] list matching MRs, following every page of results
+  stack  --project P --mr N    find the stacked MRs around one MR (or --mrs 1,2,3 in a given order)
+  render-stack MANIFEST --out-dir DIR  render one map per MR, linked as a stack
 
 Only the standard library is used, so the script runs with any Python 3.10+.
 """
@@ -695,6 +698,7 @@ def render(
     prefs_path: Path | None = None,
     fonts: dict[str, list[str]] | None = None,
     browser_zoom: float | None = None,
+    extra: dict | None = None,
 ) -> Path:
     errors = validate(spec)
     if errors:
@@ -705,6 +709,7 @@ def render(
     prefs = load_prefs(prefs_path)
     payload["prefs"] = prefs
     payload["fonts"] = fonts if fonts is not None else detect_fonts()
+    payload.update(extra or {})
     payload["defaultZoom"] = DEFAULT_ZOOM
     # A page opened from disk gets Firefox's zoom for local files; the server sends its own host's value.
     payload["browserZoom"] = browser_zoom if browser_zoom is not None else firefox_zoom("file")
@@ -863,8 +868,8 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--under", help="only scan files under this repo-relative folder")
     th = sub.add_parser("themes", help="list theme slugs")
     th.add_argument("--themes-dir")
-    sv = sub.add_parser("serve", help="serve a rendered map on localhost with Ask Pi chat windows")
-    sv.add_argument("html", help="a rendered code map (index.html)")
+    sv = sub.add_parser("serve", help="serve a rendered map or stack folder on localhost with Ask Pi chat windows")
+    sv.add_argument("html", help="a rendered code map (index.html), or a folder from render-stack")
     sv.add_argument(
         "--profile", choices=["pi", "pi-personal"], default=None,
         help="whose Pi answers the chats (default: the harness that runs this command)",
@@ -874,6 +879,24 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free port)")
     sv.add_argument("--no-open", action="store_true", help="do not open the browser")
     sv.add_argument("--idle-minutes", type=int, default=120)
+    ls = sub.add_parser("mrs", help="list MRs that match, across every page of GitLab results")
+    ls.add_argument("--project", required=True, help="GitLab project path, such as group/repo")
+    ls.add_argument("--state", default="opened", choices=["opened", "merged", "closed", "locked", "all"])
+    ls.add_argument("--search")
+    ls.add_argument("--author")
+    ls.add_argument("--labels")
+    ls.add_argument("--target-branch")
+    st = sub.add_parser("stack", help="find the stacked MRs around one MR and print a stack manifest")
+    st.add_argument("--project", required=True)
+    group = st.add_mutually_exclusive_group(required=True)
+    group.add_argument("--mr", type=int, help="any MR in the stack")
+    group.add_argument("--mrs", help="comma-separated MR numbers, bottom first, for a stack whose branches no longer chain")
+    st.add_argument("--title", help="a name for the stack")
+    rs = sub.add_parser("render-stack", help="render one map per MR from a stack manifest")
+    rs.add_argument("manifest")
+    rs.add_argument("--out-dir", required=True)
+    rs.add_argument("--theme")
+    rs.add_argument("--themes-dir")
     return parser
 
 
@@ -908,6 +931,35 @@ def main(argv: list[str] | None = None) -> int:
         return serve(
             Path(args.html), args.profile, args.port, not args.no_open, args.idle_minutes, args.model, args.thinking
         )
+    if args.command in ("mrs", "stack", "render-stack"):
+        import code_map_stack
+
+        if args.command == "mrs":
+            rows = code_map_stack.list_mrs(
+                args.project, state=args.state, search=args.search, author=args.author, labels=args.labels,
+                target_branch=args.target_branch,
+            )
+            print(json.dumps(rows, indent=1))
+            return 0
+        if args.command == "stack":
+            found = (
+                code_map_stack.find_stack(args.project, args.mr) if args.mr
+                else code_map_stack.stack_from_list(args.project, [int(x) for x in args.mrs.split(",") if x.strip()])
+            )
+            found["title"] = args.title or (found["items"][0]["title"] if found["items"] else "Stack")
+            print(json.dumps(found, indent=1))
+            return 0
+        try:
+            options: dict[str, Any] = {"default_theme": args.theme}
+            if args.themes_dir:
+                options["themes_dir"] = Path(args.themes_dir)
+            out = code_map_stack.render_stack(Path(args.manifest), Path(args.out_dir), **options)
+        except SpecError as exc:
+            for error in exc.errors:
+                print(f"error: {error}", file=sys.stderr)
+            return 1
+        print(out.resolve())
+        return 0
     if args.command == "scan":
         print(json.dumps(scan(Path(args.repo), args.under), indent=1))
         return 0

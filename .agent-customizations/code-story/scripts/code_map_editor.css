@@ -96,13 +96,46 @@ header button.tool.on { color: var(--fg); border-color: var(--accent); }
 .cm-form .send { background: var(--accent); color: var(--bg); border: 0; border-radius: 6px; padding: 4px 12px; font: 600 12px var(--ui); cursor: pointer; }
 .cm-form .send.stop { background: var(--red); }
 
+/* MR stack bar */
+.cm-stack { display: flex; align-items: center; gap: 10px; padding: 6px 16px; border-bottom: 1px solid var(--line); background: var(--panel); font: 12.5px var(--ui); white-space: nowrap; overflow: hidden; }
+.cm-stack .label { color: var(--muted); font: 600 10.5px var(--ui); letter-spacing: .08em; text-transform: uppercase; }
+.cm-stack .name { color: var(--dim); }
+.cm-stack .pos { color: var(--fg); font-weight: 600; }
+.cm-stack .iid { color: var(--accent); font: 12px var(--mono); text-decoration: none; }
+.cm-stack .iid:hover { text-decoration: underline; }
+.cm-stack .title { color: var(--fg); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cm-stack .spacer { flex: 1; }
+.cm-stack button { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; color: var(--dim); cursor: pointer; padding: 1px 9px; font: 12px var(--ui); }
+.cm-stack button:hover:not(:disabled) { color: var(--fg); border-color: var(--accent-soft); }
+.cm-stack button:disabled { opacity: .35; cursor: default; }
+.chip { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; color: var(--muted); white-space: nowrap; }
+.chip.ok { color: var(--green); border-color: var(--green); }
+.chip.open { color: var(--blue); border-color: var(--blue); }
+.chip.bad { color: var(--red); border-color: var(--red); }
+.chip.warn { color: var(--yellow); border-color: var(--yellow); }
+.chip.draft { color: var(--purple); border-color: var(--purple); }
+.cm-stacklist { position: fixed; z-index: 85; width: 700px; max-height: 70vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 18px 50px rgba(0, 0, 0, .35); padding: 4px 0; font: 12.5px var(--ui); }
+.cm-stacklist .row { display: grid; grid-template-columns: 28px 64px 1fr auto; gap: 4px 10px; align-items: baseline; padding: 7px 14px; color: var(--dim); text-decoration: none; }
+.cm-stacklist .row:hover { background: var(--accent-bg); }
+.cm-stacklist .row.on { background: var(--accent-bg); box-shadow: inset 2px 0 0 var(--accent); }
+.cm-stacklist .num { color: var(--muted); font: 12px var(--mono); text-align: right; }
+.cm-stacklist .iid { color: var(--accent); font: 12px var(--mono); }
+.cm-stacklist .text { display: grid; gap: 2px; min-width: 0; }
+.cm-stacklist .t { color: var(--fg); }
+.cm-stacklist .s { color: var(--muted); font-size: 11.5px; }
+.cm-stacklist .head { color: var(--muted); font: 11px var(--mono); }
+.cm-stacklist .chips { grid-column: 3 / 5; display: flex; gap: 6px; flex-wrap: wrap; }
+
 /* Header that fits at any zoom: the title shrinks, and hints, then repo details, hide when space runs out. */
 .app { grid-template-columns: minmax(0, 1fr); }
-header { min-width: 0; overflow: hidden; }
+header, .cm-stack { min-width: 0; overflow: hidden; }
 header h1 { min-width: 6em; flex: 0 1 auto; }
 header #meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 header.tight .hints { display: none; }
 header.tighter #meta, header.tighter #mode { display: none; }
+.cm-stack .name, .cm-stack .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cm-stack .name { flex: 0 1 auto; max-width: 18ch; }
+.cm-stack .title { flex: 1 1 auto; }
 .filehead .path { min-width: 0; }
 .filehead .path > span:not(.cm-back):not(.counts):not(.seg) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; direction: rtl; text-align: left; }
 .tabs { min-width: 0; }
