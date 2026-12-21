@@ -294,9 +294,12 @@ def refresh_stack(out_dir: Path, **render_options: Any) -> list[str]:
             changed_index.append(index)
         ready.append(spec is not None or bool(entry.get("ready")))
         mtimes.append(mtime if spec is not None else entry.get("spec_mtime"))
-    if not changed_index:
-        return []
     nav = _nav(items, ready)
+    if not changed_index:
+        # Summaries or titles edited in the manifest still reach open pages through stack.json.
+        if [(n["summary"], n["title"]) for n in nav] != [(e.get("summary", ""), e.get("title", "")) for e in state.get("items", [])]:
+            _write_index(out_dir, state.get("title", "Stack"), nav, manifest_path, mtimes)
+        return []
     repo = next((spec.get("repo") for spec, _, _ in checked if spec), None)
     for index in changed_index:
         _write_page(out_dir, nav, index, state.get("title", "Stack"), checked[index][0], items[index], repo, render_options)

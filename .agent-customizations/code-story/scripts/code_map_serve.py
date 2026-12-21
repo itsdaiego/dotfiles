@@ -391,7 +391,7 @@ class CodeMapServer(ThreadingHTTPServer):
         manifest = Path(state.get("manifest") or "")
         if not manifest.is_file():
             return {}
-        out = {}
+        out: dict[str, float | None] = {"manifest": manifest.stat().st_mtime}
         for item in json.loads(manifest.read_text()).get("items", []):
             spec = (manifest.parent / item.get("spec", "")).resolve()
             out[f"mr-{item['iid']}"] = spec.stat().st_mtime if spec.is_file() else None

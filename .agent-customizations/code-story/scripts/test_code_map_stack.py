@@ -275,6 +275,17 @@ class RenderStackTests(unittest.TestCase):
         self.assertTrue(json.loads((out / "stack.json").read_text())["items"][1]["ready"])
         self.assertEqual(stack.refresh_stack(out, **opts), [])
 
+    def test_a_summary_added_to_the_manifest_reaches_stack_json_without_a_spec_change(self) -> None:
+        manifest = self.manifest()
+        out = self.work / "out"
+        opts = {"themes_dir": None, "fonts": {"ui": [], "code": []}, "browser_zoom": 1.0}
+        stack.render_stack(manifest, out, allow_pending=True, **opts)
+        data = json.loads(manifest.read_text())
+        data["items"][1]["summary"] = "Adds the b module."
+        manifest.write_text(json.dumps(data))
+        self.assertEqual(stack.refresh_stack(out, **opts), [])
+        self.assertEqual(json.loads((out / "stack.json").read_text())["items"][1]["summary"], "Adds the b module.")
+
     def test_a_spec_diffed_against_the_wrong_base_is_refused(self) -> None:
         manifest = self.manifest()
         data = json.loads(manifest.read_text())
