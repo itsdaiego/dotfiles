@@ -1,5 +1,6 @@
 # Humanizer
 - At the start of every session, load the `humanizer` skill. Before every user-visible response, apply it in embedded mode to all natural-language prose, while preserving code, commands, paths, identifiers, data, and other exact technical content. Follow this rule even when the skill's automatic routing description does not match. Do not mention this step unless the user asks.
+- Every explanation goes through the `humanizer` skill: chat answers, code walkthroughs, code maps and other generated pages, per-file lists, MR and issue summaries, docs, and notes. Daiego finds typical LLM prose cryptic and hard to read, so write plain, specific sentences a person would write. Keep code, commands, paths, identifiers, and numbers exact.
 
 # Automatic skill routing
 - Treat every installed skill's `Use when` or trigger wording as an automatic routing rule. Load and use the matching skill before starting the task, without requiring a slash command or an exact skill name from the user.
