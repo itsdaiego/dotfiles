@@ -242,6 +242,51 @@ class RenderTests(RepoCase):
             code_map.render(spec, Path(self.tmp.name) / "x.html")
 
 
+class SymbolTests(DiffTests):
+    def test_python_symbols_name_their_class_and_kind(self) -> None:
+        lines = [
+            "MAX_WAIT = 60",
+            "class TokenResponse(BaseModel):",
+            "    access_token: str",
+            "    def parse(self):",
+            "        def inner():",
+            "            pass",
+            "async def fetch():",
+            "    pass",
+        ]
+        got = [(s["name"], s["kind"], s["line"], s.get("container")) for s in code_map.extract_symbols(lines, "python")]
+        self.assertEqual(got, [
+            ("MAX_WAIT", "const", 1, None),
+            ("TokenResponse", "class", 2, None),
+            ("parse", "method", 4, "TokenResponse"),
+            ("fetch", "def", 7, None),
+        ])
+
+    def test_typescript_symbols(self) -> None:
+        lines = [
+            "export const openEditor = async (x: Args): Promise<void> => {",
+            "export function editInDropboxSign() {}",
+            "export type Outcome = 'sent';",
+            "interface Props {}",
+            "export const DEFAULT = 3;",
+            "class Card extends Base {}",
+        ]
+        got = [(s["name"], s["kind"]) for s in code_map.extract_symbols(lines, "ts")]
+        self.assertEqual(got, [("openEditor", "function"), ("editInDropboxSign", "function"), ("Outcome", "type"),
+                               ("Props", "interface"), ("DEFAULT", "const"), ("Card", "class")])
+
+    def test_a_diff_map_lists_symbols_of_every_changed_file_even_off_the_map(self) -> None:
+        (self.repo / "models.py").write_text("class TokenResponse:\n    pass\n")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-q", "-m", "models")
+        head = self.make_change()
+        payload = code_map.build_payload(self.diff_spec(head))
+        found = {(s["name"], s["path"], s["line"]) for s in payload["symbols"]}
+        self.assertIn(("TokenResponse", "models.py", 1), found)
+        self.assertIn(("run", "service.py", 1), found)
+        self.assertNotIn("handler", {s["name"] for s in payload["symbols"]})
+
+
 class ThemeTests(unittest.TestCase):
     def test_loads_macmarchy_yaml_palettes(self) -> None:
         with tempfile.TemporaryDirectory() as d:

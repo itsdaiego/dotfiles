@@ -90,9 +90,12 @@ class RunStackTests(unittest.TestCase):
 
         thread = threading.Thread(target=risk.run_stack, args=(self.manifest,), kwargs={"runner": SlowRunner({}), "jobs": 1})
         thread.start()
-        data = json.loads(self.manifest.read_text())
-        data["items"][0]["summary"] = "written meanwhile"
-        self.manifest.write_text(json.dumps(data))
+        for _ in range(100):  # wait until the job has taken the manifest once
+            if json.loads(self.manifest.read_text()).get("risk"):
+                break
+            threading.Event().wait(0.02)
+        with risk._locked(self.manifest) as data:  # an edit made the way the page tools make it, under the lock
+            data["items"][0]["summary"] = "written meanwhile"
         gate.set()
         thread.join(10)
         data = json.loads(self.manifest.read_text())

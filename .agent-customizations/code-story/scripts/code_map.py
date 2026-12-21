@@ -601,6 +601,106 @@ def language_for(path: str) -> str:
     return LANGUAGES.get(Path(path).suffix.lower(), "text")
 
 
+_PY_DEF = re.compile(r"^(\s*)(?:async\s+)?(def|class)\s+([A-Za-z_]\w*)")
+_PY_CONST = re.compile(r"^([A-Z][A-Z0-9_]*)\s*(?::[^=]*)?=(?!=)")
+_TS_PATTERNS = [
+    (re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\*?\s+([A-Za-z_$][\w$]*)"), "function"),
+    (re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)"), "class"),
+    (re.compile(r"^\s*(?:export\s+)?(?:declare\s+)?interface\s+([A-Za-z_$][\w$]*)"), "interface"),
+    (re.compile(r"^\s*(?:export\s+)?(?:declare\s+)?type\s+([A-Za-z_$][\w$]*)\s*(?:<[^=]*>)?\s*="), "type"),
+    (re.compile(r"^\s*(?:export\s+)?(?:const\s+)?enum\s+([A-Za-z_$][\w$]*)"), "enum"),
+    (re.compile(r"^(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[^=]+)?=>"), "function"),
+    (re.compile(r"^(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:React\.)?(?:memo|forwardRef|function)\b"), "function"),
+    (re.compile(r"^export\s+const\s+([A-Za-z_$][\w$]*)"), "const"),
+]
+_GO_PATTERNS = [
+    (re.compile(r"^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)"), "func"),
+    (re.compile(r"^type\s+([A-Za-z_]\w*)"), "type"),
+]
+_RUST_PATTERN = re.compile(r"^\s*(?:pub(?:\([\w:]+\))?\s+)?(?:async\s+)?(fn|struct|enum|trait|type|mod|const)\s+([A-Za-z_]\w*)")
+
+
+def extract_symbols(lines: list[str], lang: str) -> list[dict]:
+    """The definitions a reader may want to jump to: classes, functions, methods, types and top-level constants.
+
+    Line-based patterns, not a parser, so they stay fast on every changed file. Python methods name their class.
+    Nested functions are left out.
+    """
+    found: list[dict] = []
+    if lang == "python":
+        classes: list[tuple[int, str]] = []  # (indent, name) of the enclosing classes
+        in_def_at: int | None = None
+        for number, line in enumerate(lines, 1):
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            indent = len(line) - len(line.lstrip())
+            while classes and indent <= classes[-1][0]:
+                classes.pop()
+            if in_def_at is not None and indent <= in_def_at:
+                in_def_at = None
+            match = _PY_DEF.match(line)
+            if match:
+                keyword, name = match.group(2), match.group(3)
+                if in_def_at is not None:
+                    continue
+                container = classes[-1][1] if classes and indent > classes[-1][0] else None
+                if keyword == "class":
+                    found.append({"name": name, "kind": "class", "line": number, "container": container})
+                    classes.append((indent, name))
+                else:
+                    found.append({"name": name, "kind": "method" if container else "def", "line": number,
+                                  "container": container})
+                    in_def_at = indent
+                continue
+            if indent == 0:
+                const = _PY_CONST.match(line)
+                if const:
+                    found.append({"name": const.group(1), "kind": "const", "line": number, "container": None})
+        return found
+    patterns = _TS_PATTERNS if lang == "ts" else _GO_PATTERNS if lang == "go" else None
+    for number, line in enumerate(lines, 1):
+        if patterns is not None:
+            for pattern, kind in patterns:
+                match = pattern.match(line)
+                if match:
+                    found.append({"name": match.group(1), "kind": kind, "line": number, "container": None})
+                    break
+        elif lang == "rust":
+            match = _RUST_PATTERN.match(line)
+            if match:
+                found.append({"name": match.group(2), "kind": match.group(1), "line": number, "container": None})
+    return found
+
+
+_SYMBOL_LANGS = {"python", "ts", "go", "rust"}
+_MAX_SYMBOL_FILES = 400
+
+
+def change_symbols(spec: dict, map_paths: list[str]) -> list[dict]:
+    """Definitions in the code this map is about: the map's files, and in diff mode every file the change touches."""
+    repo = Path(spec["repo"])
+    paths = list(map_paths)
+    if spec.get("mode") == "diff":
+        changed = _git(repo, "diff", "--name-only", "--diff-filter=d", spec["base"], spec["head"])
+        if changed.returncode == 0:
+            paths += [p for p in changed.stdout.split() if p not in paths]
+    symbols: list[dict] = []
+    for path in paths[:_MAX_SYMBOL_FILES]:
+        lang = language_for(path)
+        if lang not in _SYMBOL_LANGS:
+            continue
+        lines = _file_lines(spec, path)
+        if lines is None:
+            lines = read_file(repo, path, spec.get("head") or spec.get("ref"))
+        for symbol in extract_symbols(lines or [], lang):
+            symbol["path"] = path
+            if symbol["container"] is None:
+                del symbol["container"]
+            symbols.append(symbol)
+    return symbols
+
+
 def build_payload(spec: dict) -> dict:
     """Turn a valid spec into the data the HTML page renders."""
     repo = Path(spec["repo"])
@@ -678,6 +778,7 @@ def build_payload(spec: dict) -> dict:
         "edges": spec.get("edges") or [],
         "path": spec.get("path") or [],
         "files": files,
+        "symbols": change_symbols(spec, paths),
         "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
     }
 

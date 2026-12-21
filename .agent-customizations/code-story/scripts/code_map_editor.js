@@ -654,6 +654,11 @@
     const items = [], seen = new Set();
     if (STACK) STACK.items.forEach((it, i) => { if (i !== STACK.index) items.push({ key: `!${it.iid} ${it.title}`, label: `!${it.iid} ${it.title}`, detail: `MR ${i + 1} of ${STACK.items.length}`, kind: "MR", run: () => softLoad(stackHref(it), { push: true }) }); });
     for (const n of DATA.nodes) items.push({ key: `${n.label} ${n.file}`, label: n.label, detail: `${n.file}:${n.lines[0]}-${n.lines[1]}`, kind: "box", run: () => CM.selectNode(n.id) });
+    // Definitions in the code this map covers (in diff mode, every file the change touches), matched by name.
+    for (const sym of DATA.symbols || []) {
+      const where = `${sym.path}:${sym.line}`;
+      items.push({ key: sym.container ? `${sym.name} ${sym.container}` : sym.name, label: sym.name, detail: sym.container ? `${sym.container} · ${where}` : where, kind: sym.kind, run: () => openAt(sym.path, sym.line) });
+    }
     for (const path of Object.keys(DATA.files)) { seen.add(path); items.push({ key: path, path, kind: "map", run: () => openAt(path, null) }); }
     for (const path of await loadRepoFiles()) if (!seen.has(path)) items.push({ key: path, path, kind: "", run: () => openAt(path, null) });
     return items;
@@ -663,8 +668,8 @@
     if (overlay) closePalette();
     overlay = el("div", "cm-overlay");
     const box = el("div", "cm-palette"), inputEl = el("input"), list = el("ul"), foot = el("div", "foot");
-    inputEl.placeholder = opts.title || (BRIDGE ? "Go to a file in the repository, or a box on the map (path:line jumps to a line)" : "Go to a file or a box on the map (path:line jumps to a line)");
-    foot.textContent = opts.title ? "Enter opens · Esc closes" : BRIDGE ? "Enter opens · ↑↓ moves · Esc closes · every file at the map's commit" : "Enter opens · ↑↓ moves · Esc closes · files on this map (serve the map to search the whole repo)";
+    inputEl.placeholder = opts.title || (BRIDGE ? "Go to a class, function, file, or box (path:line jumps to a line)" : "Go to a class, function, file on this map, or box (path:line jumps to a line)");
+    foot.textContent = opts.title ? "Enter opens · Esc closes" : BRIDGE ? "Enter opens · ↑↓ moves · Esc closes · symbols in the changed code, every file at the map's commit" : "Enter opens · ↑↓ moves · Esc closes · symbols and files on this map (serve the map to search the whole repo)";
     box.appendChild(inputEl); box.appendChild(list); box.appendChild(foot); overlay.appendChild(box); document.body.appendChild(overlay);
     overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) closePalette(); });
     inputEl.focus();
