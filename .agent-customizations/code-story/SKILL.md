@@ -24,6 +24,17 @@ Choose the mode from the request. Say which one you picked.
 - **Focused** applies to a narrow question about existing code, such as "where does X get set" or "why does this happen". Use source mode, and draw only the chain that answers the question, from the entry point to where the value takes effect. Usually 4–8 nodes are enough.
 - **Tour** applies to "walk me through X", or how a feature, component, worker, or pipeline works. Use source mode, and show how the layers connect: definition and wiring, then the trigger, the run, the effect, and the consumers. Add 2–4 real use cases.
 
+## Several MRs and stacks
+
+When the request names more than one MR, a stack, or "the MRs for X", treat it as a stack of maps: one map per MR, linked so the reader pages through them in order.
+
+1. **Find the MRs.** For a stack, start from any MR in it: `python3 "$M" stack --project <group/repo> --mr <iid> --title "<name>" > /tmp/code-maps/<repository>-stack-<slug>/found.json`. It walks GitLab by branch: the parent is the MR whose source branch this MR targets, and children target this MR's branch. Every GitLab list call follows every page, 100 rows at a time, so a long stack or a busy branch is never cut off. Each item has its title, state, base and head SHAs, CI status, open thread count, and parent; `forks` lists MRs with more than one child. When the branches no longer chain (a merged parent can retarget its child to the default branch), pass the order yourself with `--mrs 30774,30798,30806`. To find MRs by text, author, label, or target branch, use `python3 "$M" mrs --project <group/repo> --search "<text>"` (also paginated) and pick from the result.
+2. **Map each MR on its own.** Each MR is diffed against its own base, the MR below it, never against the default branch, so earlier MRs' changes stay out of its map. Use the `base` and `head` from the found item for that MR's spec. One read-only worktree at the top MR's head usually holds every commit, because each MR's head is an ancestor of the next. Give each spec 4–8 nodes on what this MR adds, and say in its `summary` how it builds on the MR below.
+3. **Write the manifest** at `/tmp/code-maps/<repository>-stack-<slug>/stack-manifest.json`: the found JSON's `title` and `items`, with a one-line `summary` and a `spec` path (relative to the manifest) added to each item.
+4. **Render the stack** with `python3 "$M" render-stack <manifest> --out-dir /tmp/code-maps/<repository>-stack-<slug>/out`. It refuses a spec whose base or head is not that MR's own, so a map can never silently diff against main. Each MR page gets a stack bar: its place ("MR 3 of 11"), the previous and next MRs (buttons or `<` and `>`), a list of all MRs with state, head, CI, and open threads, and the MR's GitLab link. ⌘K also lists the other MRs.
+5. **Serve the folder**: `python3 "$M" serve /tmp/code-maps/<repository>-stack-<slug>/out`. It opens on the first MR. Ask Pi, go to definition, and ⌘K work on every page, each at that MR's own commit, and a chat knows which MR of the stack it is on.
+6. In the chat answer, give a short table of the stack (number, MR, what it adds, state) and the served address. Explain each MR briefly; the maps carry the detail.
+
 ## MR risk (opt-in)
 
 Add a risk assessment only when the prompt asks for it, for example "include risk", "MR risk", "PR risk", "how risky is this", or "should I review this closely". Otherwise leave it out, and do not run `mr-risk`. An explanation is not a review. You may mention in one line that risk is available on request.
