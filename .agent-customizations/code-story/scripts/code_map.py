@@ -14,6 +14,7 @@ Commands:
   render SPEC --out FILE      validate, then write the HTML page
   scan   REPO [--under DIR]   print a file-level import graph as JSON
   themes                      list the available theme slugs
+  serve  HTML [--profile pi]  serve a rendered map on localhost with Ask Pi chat windows
 
 Only the standard library is used, so the script runs with any Python 3.10+.
 """
@@ -27,6 +28,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -41,6 +44,11 @@ DEFAULT_THEMES_DIR = Path(
     )
 )
 CURRENT_THEME_FILE = Path.home() / ".config" / "theme-switcher" / "current"
+FONT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,79}$")
+THEME_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+# The zoom a map opens at, in percent of normal size. Daiego reads at 170% in Firefox.
+DEFAULT_ZOOM = 170
+FIREFOX_DIR = Path.home() / "Library" / "Application Support" / "Firefox"
 _UNSET: Any = object()
 
 THEME_KEYS = (
@@ -391,13 +399,196 @@ def load_themes(themes_dir: Path | None = _UNSET) -> list[dict[str, Any]]:
     return themes
 
 
-def pick_default_theme(themes: list[dict], requested: str | None) -> str:
+def pick_default_theme(themes: list[dict], requested: str | None, saved: str | None = None) -> str:
     slugs = [t["slug"] for t in themes]
-    candidates = [requested]
+    candidates = [requested, saved]
     if CURRENT_THEME_FILE.is_file():
         candidates.append(CURRENT_THEME_FILE.read_text().strip())
     candidates += ["catppuccin", slugs[0]]
     return next(c for c in candidates if c in slugs)
+
+
+# ------------------------------------------------------------ preferences
+
+
+def prefs_path() -> Path:
+    """Where the map's own choices live, shared by every rendered map and every serve run."""
+    return Path(os.environ.get("CODE_MAP_PREFS") or Path.home() / ".config" / "code-map" / "prefs.json")
+
+
+def clean_prefs(raw: Any) -> dict[str, Any]:
+    """Keep only known keys with safe values; a font name ends up inside CSS, so it is strict."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, Any] = {}
+    theme = raw.get("theme")
+    if isinstance(theme, str) and THEME_SLUG.match(theme):
+        out["theme"] = theme
+    for key in ("uiFont", "codeFont"):
+        value = raw.get(key)
+        if isinstance(value, str) and (value == "" or FONT_NAME.match(value)):
+            out[key] = value
+    size = raw.get("codeSize")
+    if isinstance(size, (int, float)) and not isinstance(size, bool) and 10 <= size <= 20:
+        out["codeSize"] = round(float(size) * 2) / 2
+        if out["codeSize"].is_integer():
+            out["codeSize"] = int(out["codeSize"])
+    zoom = raw.get("zoom")
+    if isinstance(zoom, (int, float)) and not isinstance(zoom, bool) and 50 <= zoom <= 300:
+        out["zoom"] = int(round(zoom))
+    for key in ("vim", "swapped"):
+        if isinstance(raw.get(key), bool):
+            out[key] = raw[key]
+    if isinstance(raw.get("at"), int) and not isinstance(raw.get("at"), bool):
+        out["at"] = raw["at"]
+    return out
+
+
+def load_prefs(path: Path | None = None) -> dict[str, Any]:
+    path = path or prefs_path()
+    try:
+        return clean_prefs(json.loads(path.read_text()))
+    except (OSError, ValueError):
+        return {}
+
+
+_PREFS_LOCK = threading.Lock()
+
+
+def save_prefs(update: dict[str, Any], path: Path | None = None) -> dict[str, Any]:
+    """Merge an update into the saved prefs, stamp it, and write it atomically.
+
+    The lock makes read-merge-write one step, so two quick saves cannot drop each other's keys,
+    and each write goes through its own temporary file.
+    """
+    path = path or prefs_path()
+    with _PREFS_LOCK:
+        merged = {**load_prefs(path), **clean_prefs(update)}
+        merged["at"] = int(datetime.now(timezone.utc).timestamp() * 1000)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".prefs-", suffix=".json", dir=path.parent)
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(merged, indent=1))
+        os.replace(tmp, path)
+    return merged
+
+
+# System fonts that make good interface fonts on macOS. Installed fonts are always offered too.
+SYSTEM_UI_FONTS = (
+    "Helvetica Neue", "Avenir Next", "Avenir", "Gill Sans", "Optima", "Futura", "Charter", "Georgia",
+    "Iowan Old Style", "Palatino", "Baskerville", "Verdana", "Arial", "Inter", "Geist", "IBM Plex Sans",
+)
+
+
+def _firefox_profile(base: Path) -> Path | None:
+    ini = base / "profiles.ini"
+    if not ini.is_file():
+        return None
+    install_default = profile_default = None
+    section = ""
+    for line in ini.read_text(errors="replace").splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            section = line
+            current_path = None
+            continue
+        key, _, value = line.partition("=")
+        if section.startswith("[Install") and key == "Default":
+            install_default = value
+        if section.startswith("[Profile"):
+            if key == "Path":
+                current_path = value
+            if key == "Default" and value == "1" and current_path:
+                profile_default = current_path
+    chosen = install_default or profile_default
+    return base / chosen if chosen else None
+
+
+def firefox_zoom(host: str, base: Path | None = None) -> float:
+    """Firefox's saved page zoom for a host (its site zoom, else the default zoom), or 1.0.
+
+    Firefox keeps zoom levels in content-prefs.sqlite and holds the file open, so this reads
+    a private copy of the database and its write-ahead log. Firefox's own files are not touched.
+    """
+    import shutil
+    import sqlite3
+
+    profile = _firefox_profile(base or FIREFOX_DIR)
+    db = profile / "content-prefs.sqlite" if profile else None
+    if not db or not db.is_file():
+        return 1.0
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / "content-prefs.sqlite"
+        try:
+            shutil.copy2(db, copy)
+            for suffix in ("-wal", "-shm"):
+                extra = db.with_name(db.name + suffix)
+                if extra.is_file():
+                    shutil.copy2(extra, Path(tmp) / (copy.name + suffix))
+            conn = sqlite3.connect(copy)
+            rows = conn.execute(
+                "SELECT g.name, p.value FROM prefs p JOIN settings s ON s.id = p.settingID "
+                "LEFT JOIN groups g ON g.id = p.groupID WHERE s.name = 'browser.content.full-zoom' "
+                "AND (g.name IS NULL OR g.name = ?)",
+                (host,),
+            ).fetchall()
+            conn.close()
+        except (OSError, sqlite3.Error):
+            return 1.0
+    values = {name: value for name, value in rows}
+    value = values.get(host, values.get(None, 1.0))
+    try:
+        zoom = float(value)
+    except (TypeError, ValueError):
+        return 1.0
+    return zoom if 0.3 <= zoom <= 5 else 1.0
+
+
+def _fc_list(pattern: str) -> str:
+    fields = ["family"] if pattern != ":" else ["file", "family"]
+    fmt = "%{family}\n" if pattern != ":" else "%{file}: %{family}\n"
+    return subprocess.run(
+        ["fc-list", "--format", fmt, pattern, *fields], capture_output=True, text=True, check=True, timeout=5
+    ).stdout
+
+
+def _is_symbol_font(name: str) -> bool:
+    return any(word in name.casefold() for word in ("emoji", "symbol", "dingbat", "webding", "wingding"))
+
+
+def detect_fonts(runner: Any = _fc_list) -> dict[str, list[str]]:
+    """Installed font families, split into monospaced ones (for code) and the rest (for the interface)."""
+
+    def families(pattern: str) -> list[str]:
+        try:
+            listing = runner(pattern)
+        except (OSError, subprocess.SubprocessError):
+            return []
+        names = {line.split(",")[0].strip() for line in listing.splitlines()}
+        return sorted(
+            (n for n in names if n and not n.startswith(".") and FONT_NAME.match(n) and not _is_symbol_font(n)),
+            key=str.casefold,
+        )
+
+    code = families(":spacing=100")
+    # Proportional fonts rarely declare a spacing, so read every family with its file, and keep
+    # fonts the user installed plus the known system interface fonts.
+    try:
+        listing = runner(":")
+    except (OSError, subprocess.SubprocessError):
+        listing = ""
+    installed_dirs = (str(Path.home() / "Library" / "Fonts"), "/Library/Fonts", str(Path.home() / ".local/share/fonts"))
+    ui_names: set[str] = set()
+    for line in listing.splitlines():
+        file, _, fams = line.partition(": ")
+        name = fams.split(",")[0].strip()
+        if not name or name.startswith(".") or not FONT_NAME.match(name) or name in code:
+            continue
+        if "nerd font" in name.casefold():
+            continue
+        if file.startswith(installed_dirs) or name in SYSTEM_UI_FONTS:
+            ui_names.add(name)
+    return {"ui": sorted(ui_names, key=str.casefold), "code": code}
 
 
 # ----------------------------------------------------------------- payload
@@ -501,6 +692,9 @@ def render(
     out: Path,
     themes_dir: Path | None = _UNSET,
     default_theme: str | None = None,
+    prefs_path: Path | None = None,
+    fonts: dict[str, list[str]] | None = None,
+    browser_zoom: float | None = None,
 ) -> Path:
     errors = validate(spec)
     if errors:
@@ -508,11 +702,22 @@ def render(
     payload = build_payload(spec)
     themes = load_themes(themes_dir)
     payload["themes"] = themes
-    payload["defaultTheme"] = pick_default_theme(themes, default_theme)
+    prefs = load_prefs(prefs_path)
+    payload["prefs"] = prefs
+    payload["fonts"] = fonts if fonts is not None else detect_fonts()
+    payload["defaultZoom"] = DEFAULT_ZOOM
+    # A page opened from disk gets Firefox's zoom for local files; the server sends its own host's value.
+    payload["browserZoom"] = browser_zoom if browser_zoom is not None else firefox_zoom("file")
+    payload["defaultTheme"] = pick_default_theme(themes, default_theme, prefs.get("theme"))
     data = json.dumps(payload, ensure_ascii=False)
     # Keep the JSON inert inside <script>: no tag can close early.
     data = data.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    html = TEMPLATE.read_text().replace(PAYLOAD_MARKER, data)
+    html = (
+        TEMPLATE.read_text()
+        .replace("/*__CODE_MAP_EDITOR_CSS__*/", (SCRIPT_DIR / "code_map_editor.css").read_text())
+        .replace("/*__CODE_MAP_EDITOR_JS__*/", (SCRIPT_DIR / "code_map_editor.js").read_text())
+        .replace(PAYLOAD_MARKER, data)
+    )
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html)
@@ -639,7 +844,7 @@ def _load_spec(path: str) -> dict:
     return json.loads(Path(path).read_text())
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("check", help="validate a spec")
@@ -658,7 +863,22 @@ def main(argv: list[str] | None = None) -> int:
     sc.add_argument("--under", help="only scan files under this repo-relative folder")
     th = sub.add_parser("themes", help="list theme slugs")
     th.add_argument("--themes-dir")
-    args = parser.parse_args(argv)
+    sv = sub.add_parser("serve", help="serve a rendered map on localhost with Ask Pi chat windows")
+    sv.add_argument("html", help="a rendered code map (index.html)")
+    sv.add_argument(
+        "--profile", choices=["pi", "pi-personal"], default=None,
+        help="whose Pi answers the chats (default: the harness that runs this command)",
+    )
+    sv.add_argument("--model", default="pi-claude-cli/claude-opus-5-5", help="provider/model for every chat")
+    sv.add_argument("--thinking", default="medium", choices=["off", "minimal", "low", "medium", "high", "xhigh", "max"])
+    sv.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free port)")
+    sv.add_argument("--no-open", action="store_true", help="do not open the browser")
+    sv.add_argument("--idle-minutes", type=int, default=120)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
 
     if args.command == "check":
         spec = _load_spec(args.spec)
@@ -682,6 +902,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.open and sys.platform == "darwin":
             subprocess.run(["open", str(out)], check=False)
         return 0
+    if args.command == "serve":
+        from code_map_serve import serve
+
+        return serve(
+            Path(args.html), args.profile, args.port, not args.no_open, args.idle_minutes, args.model, args.thinking
+        )
     if args.command == "scan":
         print(json.dumps(scan(Path(args.repo), args.under), indent=1))
         return 0

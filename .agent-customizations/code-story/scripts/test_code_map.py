@@ -306,5 +306,144 @@ class CliTests(RepoCase):
         self.assertTrue(ref and "return run(req)" in ref[0], preview)
 
 
+class PrefsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "code-map" / "prefs.json"
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_missing_prefs_file_reads_as_empty(self) -> None:
+        self.assertEqual(code_map.load_prefs(self.path), {})
+
+    def test_saved_prefs_round_trip_and_merge(self) -> None:
+        code_map.save_prefs({"theme": "nord", "codeFont": "Berkeley Mono"}, self.path)
+        code_map.save_prefs({"uiFont": "Geist", "codeSize": 14}, self.path)
+        prefs = code_map.load_prefs(self.path)
+        self.assertEqual(prefs["theme"], "nord")
+        self.assertEqual(prefs["codeFont"], "Berkeley Mono")
+        self.assertEqual(prefs["uiFont"], "Geist")
+        self.assertEqual(prefs["codeSize"], 14)
+        self.assertIsInstance(prefs["at"], int)
+
+    def test_concurrent_saves_keep_every_key(self) -> None:
+        import threading
+
+        updates = [{"theme": "nord"}, {"codeFont": "Berkeley Mono"}, {"uiFont": "Geist"}, {"codeSize": 14},
+                   {"vim": True}, {"swapped": False}]
+        threads = [threading.Thread(target=code_map.save_prefs, args=(u, self.path)) for u in updates * 3]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        prefs = code_map.load_prefs(self.path)
+        for update in updates:
+            for key, value in update.items():
+                self.assertEqual(prefs.get(key), value, key)
+
+    def test_unsafe_or_unknown_values_are_dropped(self) -> None:
+        clean = code_map.clean_prefs(
+            {"codeFont": 'Evil"; } body { x', "uiFont": "Geist", "codeSize": 99, "theme": "../x", "other": 1,
+             "vim": True}
+        )
+        self.assertEqual(clean, {"uiFont": "Geist", "vim": True})
+
+    def test_render_bakes_prefs_and_fonts_and_prefers_the_saved_theme(self) -> None:
+        code_map.save_prefs({"theme": "solarized-light", "codeFont": "Iosevka"}, self.path)
+        fonts = {"ui": ["Geist"], "code": ["Berkeley Mono"]}
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            subprocess.run(["git", "-C", d, "init", "-q"], check=True)
+            (repo / "a.py").write_text("def f():\n    return 1\n")
+            spec = {"title": "t", "repo": d, "summary": "s", "nodes": [
+                {"id": "f", "label": "f", "file": "a.py", "lines": [1, 2], "summary": "x", "detail": "y"}],
+                "path": ["f"], "files": {"a.py": {"summary": "s", "notes": [{"line": 1, "text": "n"}]}}}
+            out = Path(d) / "out.html"
+            code_map.render(spec, out, themes_dir=None, prefs_path=self.path, fonts=fonts, browser_zoom=1.0)
+            payload = code_map.extract_payload(out.read_text())
+        self.assertEqual(payload["defaultTheme"], "solarized-light")
+        self.assertEqual(payload["prefs"]["codeFont"], "Iosevka")
+        self.assertEqual(payload["fonts"], fonts)
+
+
+class FirefoxZoomTests(unittest.TestCase):
+    def make_profile(self, root: Path, rows: list[tuple[str | None, float]]) -> Path:
+        import sqlite3
+
+        base = root / "Firefox"
+        prof = base / "Profiles" / "abc.default-release"
+        prof.mkdir(parents=True)
+        (base / "profiles.ini").write_text(
+            "[Install1]\nDefault=Profiles/abc.default-release\n\n[Profile0]\nPath=Profiles/other\nDefault=1\n"
+        )
+        db = sqlite3.connect(prof / "content-prefs.sqlite")
+        db.executescript(
+            "CREATE TABLE groups (id INTEGER PRIMARY KEY, name TEXT);"
+            "CREATE TABLE settings (id INTEGER PRIMARY KEY, name TEXT);"
+            "CREATE TABLE prefs (id INTEGER PRIMARY KEY, groupID INTEGER, settingID INTEGER, value BLOB, timestamp INTEGER);"
+            "INSERT INTO settings VALUES (1, 'browser.content.full-zoom');"
+        )
+        for i, (group, value) in enumerate(rows, 1):
+            gid = None
+            if group is not None:
+                db.execute("INSERT INTO groups VALUES (?, ?)", (i, group))
+                gid = i
+            db.execute("INSERT INTO prefs (groupID, settingID, value) VALUES (?, 1, ?)", (gid, value))
+        db.commit()
+        db.close()
+        return base
+
+    def test_site_zoom_wins_over_the_default(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            base = self.make_profile(Path(d), [(None, 2.0), ("127.0.0.1", 1.5), ("localhost", 1.8)])
+            self.assertEqual(code_map.firefox_zoom("127.0.0.1", base), 1.5)
+            self.assertEqual(code_map.firefox_zoom("example.com", base), 2.0)
+
+    def test_no_firefox_means_no_zoom(self) -> None:
+        self.assertEqual(code_map.firefox_zoom("127.0.0.1", Path("/nonexistent")), 1.0)
+
+    def test_zoom_pref_is_a_bounded_percentage(self) -> None:
+        self.assertEqual(code_map.clean_prefs({"zoom": 170}), {"zoom": 170})
+        self.assertEqual(code_map.clean_prefs({"zoom": 400}), {})
+        self.assertEqual(code_map.DEFAULT_ZOOM, 170)
+
+
+class FontTests(unittest.TestCase):
+    def test_detect_fonts_splits_monospaced_and_ui_families(self) -> None:
+        home = str(Path.home())
+        listing = {
+            ":spacing=100": "Berkeley Mono,Berkeley Mono Medium Condensed\nBerkeley Mono\nInput Mono\n",
+            # Proportional fonts rarely declare a spacing, so the UI list comes from every family,
+            # limited to installed fonts plus a few known system interface fonts.
+            ":": (
+                f"{home}/Library/Fonts/Geist.otf: Geist,Geist Thin\n"
+                f"{home}/Library/Fonts/Berkeley.otf: Berkeley Mono\n"
+                f"{home}/Library/Fonts/Hack.ttf: Hack Nerd Font\n"
+                "/System/Library/Fonts/Hidden.ttf: .Hidden Font\n"
+                "/System/Library/Fonts/Avenir Next.ttc: Avenir Next,Avenir Next Demi Bold\n"
+                "/System/Library/Fonts/Apple Symbols.ttf: Apple Symbols\n"
+            ),
+        }
+        fonts = code_map.detect_fonts(lambda pattern: listing.get(pattern, ""))
+        self.assertIn("Berkeley Mono", fonts["code"])
+        self.assertIn("Input Mono", fonts["code"])
+        self.assertEqual(fonts["code"].count("Berkeley Mono"), 1)
+        self.assertIn("Geist", fonts["ui"])
+        self.assertIn("Avenir Next", fonts["ui"])
+        self.assertNotIn("Apple Symbols", fonts["ui"])
+        self.assertNotIn("Berkeley Mono", fonts["ui"])
+        self.assertNotIn(".Hidden Font", fonts["ui"])
+        # Nerd Font families are icon-patched terminal fonts, not interface fonts.
+        self.assertNotIn("Hack Nerd Font", fonts["ui"])
+
+    def test_detect_fonts_survives_without_fc_list(self) -> None:
+        def missing(_pattern: str) -> str:
+            raise FileNotFoundError("fc-list")
+
+        fonts = code_map.detect_fonts(missing)
+        self.assertEqual(fonts, {"ui": [], "code": []})
+
+
 if __name__ == "__main__":
     unittest.main()

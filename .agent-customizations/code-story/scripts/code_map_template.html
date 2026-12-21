@@ -6,13 +6,17 @@
 <title>Code map</title>
 <style>
 :root {
+  --ui-stack: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono-stack: "JetBrainsMono Nerd Font", "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
   --ui: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
   --mono: "JetBrainsMono Nerd Font", "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.45 var(--ui); }
 button, select { font: inherit; color: inherit; }
-.app { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+/* Under page zoom the editor script sets --app-w/--app-h from the measured window, so the app fits exactly. */
+.app { display: grid; grid-template-rows: auto 1fr; height: var(--app-h, 100vh); width: var(--app-w, 100vw); overflow: hidden; }
+html, body { overflow: hidden; }
 
 header { display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
 header h1 { font-size: 14px; font-weight: 600; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -94,7 +98,7 @@ svg#graph.dragging { cursor: grabbing; }
 .steps .arrow { color: var(--muted); }
 .steps .label { color: var(--muted); font-size: 11px; margin-right: 4px; text-transform: uppercase; letter-spacing: .08em; }
 
-.right { display: grid; grid-template-rows: auto auto 1fr auto; min-height: 0; min-width: 0; background: var(--editor); }
+.right { position: relative; display: grid; grid-template-rows: auto auto 1fr auto auto; min-height: 0; min-width: 0; background: var(--editor); }
 .tabs { display: flex; overflow-x: auto; border-bottom: 1px solid var(--line); background: var(--bg); }
 .tabs button { border: 0; border-right: 1px solid var(--line); background: transparent; padding: 7px 14px; cursor: pointer; color: var(--muted); font: 12px var(--mono); white-space: nowrap; }
 .tabs button.active { color: var(--fg); background: var(--editor); box-shadow: inset 0 -1px 0 var(--accent); }
@@ -108,7 +112,7 @@ svg#graph.dragging { cursor: grabbing; }
 .seg button { border: 0; background: transparent; padding: 1px 9px; cursor: pointer; color: var(--muted); font: 11px var(--ui); }
 .seg button.on { background: var(--panel); color: var(--fg); }
 
-.code { overflow: auto; min-height: 0; font: 12.5px/1.6 var(--mono); tab-size: 4; }
+.code { overflow: auto; min-height: 0; font-family: var(--mono); font-size: var(--code-size, 12.5px); line-height: 1.6; tab-size: 4; }
 .code table { border-collapse: collapse; width: 100%; }
 .code tr { cursor: default; }
 .code td { padding: 0; vertical-align: top; }
@@ -147,6 +151,7 @@ svg#graph.dragging { cursor: grabbing; }
 .tok-t { color: var(--yellow); }
 .tok-d { color: var(--cyan); }
 kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; color: var(--muted); }
+/*__CODE_MAP_EDITOR_CSS__*/
 </style>
 </head>
 <body>
@@ -156,9 +161,13 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
     <span class="tag" id="mode"></span>
     <span class="meta" id="meta"></span>
     <span class="spacer"></span>
-    <span class="meta"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> steps &nbsp; <kbd>[</kbd> <kbd>]</kbd> notes</span>
+    <span class="meta hints"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> steps &nbsp; <kbd>&#8984;K</kbd> files &nbsp; <kbd>/</kbd> search &nbsp; <kbd>&#8984;</kbd>-click definition</span>
+    <button class="tool" id="cm-goto" title="Go to any file or box (&#8984;K)">Go to&hellip;</button>
+    <button class="tool" id="cm-vim" title="Vim keys in the code editor (click the code first)">Vim</button>
+    <button class="tool" id="cm-ask" title="Ask Pi about the selection or the current step (&#8984;I)">Ask Pi</button>
     <button class="tool" id="toggle-detail" title="Show or hide the explanation panel (e)">Explain</button>
     <button class="tool" id="swap" title="Put the code on the other side (s)">&#8644; Swap</button>
+    <button class="tool" id="cm-font" title="Fonts and code size">Aa</button>
     <select id="theme" aria-label="Theme"></select>
   </header>
   <main id="main">
@@ -177,7 +186,8 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
     <section class="right">
       <div class="tabs" id="tabs"></div>
       <div class="filehead" id="filehead"></div>
-      <div class="code" id="code"><div class="empty">Click a box in the graph to open its code.</div></div>
+      <div class="code" id="code" tabindex="0"><div class="empty">Click a box in the graph to open its code.</div></div>
+      <div class="cm-searchbar" id="cm-searchbar" hidden><span class="cm-prefix" id="cm-prefix">/</span><input id="cm-search-input" autocomplete="off" spellcheck="false" aria-label="Search the open file"><span class="cm-count" id="cm-count"></span></div>
       <div class="notebar" id="notebar"></div>
     </section>
   </main>
@@ -212,6 +222,7 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
     set("range-bg", mix(c.background, c.accent, light ? 0.06 : 0.07));
     set("sel-bg", mix(c.background, c.accent, light ? 0.16 : 0.2));
     set("hover-bg", light ? "rgba(0,0,0,.035)" : "rgba(255,255,255,.035)");
+    set("search-bg", mix(c.background, c.yellow, light ? 0.45 : 0.32));
     set("add-bg", mix(c.background, c.green, 0.13)); set("del-bg", mix(c.background, c.red, 0.13));
     for (const k of ["red", "green", "yellow", "blue", "purple", "cyan", "orange"]) set(k, c[k]);
     document.documentElement.style.colorScheme = light ? "light" : "dark";
@@ -539,6 +550,7 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
       tr.appendChild(src);
       const line = r.new != null ? r.new : r.old;
       tr.dataset.line = String(line); tr.dataset.side = r.kind === "del" ? "old" : "new";
+      tr.codeText = r.text; tr.codeLine = line; tr.codeRow = r;
       if (range && r.new != null && r.new >= range[0] && r.new <= range[1]) { tr.classList.add("in-range"); if (!firstInRange) firstInRange = tr; }
       if (focusLine != null && r.new === focusLine) target = tr;
       tr.addEventListener("click", () => selectLine(tr, f, r));
@@ -551,6 +563,7 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
     // Open on the first note inside the focused range so its one-liner shows right away.
     const firstNote = anchor && [...table.querySelectorAll("tr.noted")].find((tr) => !range || tr.classList.contains("in-range"));
     if (firstNote && !target) firstNote.click(); else if (target) target.click(); else showNote(null);
+    document.dispatchEvent(new CustomEvent("codemap:drawn"));
   }
 
   function selectLine(tr, f, r) {
@@ -669,7 +682,7 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
     r.addEventListener("pointerdown", (e) => {
       r.setPointerCapture(e.pointerId);
       const steps = $("steps").getBoundingClientRect().height;
-      const move = (ev) => { const b = left.getBoundingClientRect(); const px = Math.min(b.height * 0.75, Math.max(90, b.bottom - steps - ev.clientY)); left.style.setProperty("--detail-h", px + "px"); };
+      const move = (ev) => { const k = window.__cmScale ? window.__cmScale() : 1; const b = left.getBoundingClientRect(); const px = Math.min(b.height * 0.75, Math.max(90, b.bottom - steps - ev.clientY)) / k; left.style.setProperty("--detail-h", px + "px"); };
       const up = () => { r.removeEventListener("pointermove", move); r.removeEventListener("pointerup", up); store("code-map-detail-h", left.style.getPropertyValue("--detail-h")); fit(); };
       r.addEventListener("pointermove", move); r.addEventListener("pointerup", up);
     });
@@ -677,7 +690,9 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
 
   function setupKeys() {
     document.addEventListener("keydown", (e) => {
-      if (e.target.tagName === "SELECT") return;
+      const t = e.target;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (t.tagName === "SELECT" || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) return;
       if (e.key === "ArrowRight" || e.key === "j") { stepBy(1); e.preventDefault(); }
       else if (e.key === "ArrowLeft" || e.key === "k") { stepBy(-1); e.preventDefault(); }
       else if (e.key === "]") jumpNote(1);
@@ -702,6 +717,11 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
     });
   }
 
+  window.__codeMap = {
+    DATA, state, byId, el, openFile, selectNode, highlightInto, stepBy,
+    selectRow: (tr) => selectLine(tr, DATA.files[state.file], tr.codeRow),
+    applyTheme, setSwapped, fit,
+  };
   setupThemes(); setupHeader(); computeLayout(); drawGraph(); drawSteps(); setupPanZoom(); setupKeys(); setupResizer(); setupPanels();
   requestAnimationFrame(fit);
   showNote(null);
@@ -709,5 +729,6 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
   selectNode(byId.has(fromHash) ? fromHash : DATA.path[0] || DATA.nodes[0].id);
 })();
 </script>
+<script>/*__CODE_MAP_EDITOR_JS__*/</script>
 </body>
 </html>
