@@ -441,6 +441,15 @@ class StackServerTests(unittest.TestCase):
         self.assertEqual([(i["dir"], i["ready"]) for i in items], [("mr-1", True), ("mr-2", False)])
         self.assertTrue(all("version" in i for i in items))
 
+    def test_the_stack_status_carries_each_mr_risk(self) -> None:
+        data = json.loads((self.dir / "stack.json").read_text())
+        data["items"][0]["risk"] = {"level": "low", "attention": "Should review"}
+        data["items"][1]["risk"] = {"pending": True}
+        (self.dir / "stack.json").write_text(json.dumps(data))
+        _, _, body = self.get("/api/stack", {"X-Code-Map-Token": "tok"})
+        items = json.loads(body)["items"]
+        self.assertEqual([i["risk"] for i in items], [{"level": "low", "attention": "Should review"}, {"pending": True}])
+
     def test_an_unknown_page_header_is_refused(self) -> None:
         status, _, _ = self.get("/api/files", {"X-Code-Map-Token": "tok", "X-Code-Map-Page": "mr-9"})
         self.assertEqual(status, 404)

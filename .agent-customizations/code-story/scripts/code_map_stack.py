@@ -200,13 +200,21 @@ def _check_item(manifest_dir: Path, item: dict) -> tuple[dict | None, list[str],
     return (None if errors else spec), errors, mtime
 
 
-def _nav(items: list[dict], ready: list[bool]) -> list[dict]:
+def _risk(item: dict, requested: bool) -> dict | None:
+    """The MR's risk once mr-risk has run, {"pending": True} while it runs, or None when nobody asked for risk."""
+    if item.get("risk"):
+        return item["risk"]
+    return {"pending": True} if requested else None
+
+
+def _nav(items: list[dict], ready: list[bool], risk_requested: bool = False) -> list[dict]:
     return [
         {
             "iid": item["iid"], "title": item.get("title", ""), "summary": item.get("summary", ""),
             "state": item.get("state"), "draft": item.get("draft", False), "head": (item.get("head") or "")[:8],
             "pipeline": item.get("pipeline"), "open_threads": item.get("open_threads", 0),
             "url": item.get("url", ""), "parent": item.get("parent"), "dir": f"mr-{item['iid']}", "ready": ok,
+            "risk": _risk(item, risk_requested),
         }
         for item, ok in zip(items, ready)
     ]
@@ -263,7 +271,7 @@ def render_stack(manifest_path: Path, out_dir: Path, *, allow_pending: bool = Fa
         raise code_map.SpecError(errors)
     specs = [spec for spec, _, _ in checked]
     repo = next((spec.get("repo") for spec in specs if spec), None)
-    nav = _nav(items, [spec is not None for spec in specs])
+    nav = _nav(items, [spec is not None for spec in specs], bool(manifest.get("risk")))
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     for index, (item, spec) in enumerate(zip(items, specs)):
@@ -294,10 +302,11 @@ def refresh_stack(out_dir: Path, **render_options: Any) -> list[str]:
             changed_index.append(index)
         ready.append(spec is not None or bool(entry.get("ready")))
         mtimes.append(mtime if spec is not None else entry.get("spec_mtime"))
-    nav = _nav(items, ready)
+    nav = _nav(items, ready, bool(manifest.get("risk")))
     if not changed_index:
-        # Summaries or titles edited in the manifest still reach open pages through stack.json.
-        if [(n["summary"], n["title"]) for n in nav] != [(e.get("summary", ""), e.get("title", "")) for e in state.get("items", [])]:
+        # Summaries, titles, and risk results edited in the manifest still reach open pages through stack.json.
+        shown = [(n["summary"], n["title"], n["risk"]) for n in nav]
+        if shown != [(e.get("summary", ""), e.get("title", ""), e.get("risk")) for e in state.get("items", [])]:
             _write_index(out_dir, state.get("title", "Stack"), nav, manifest_path, mtimes)
         return []
     repo = next((spec.get("repo") for spec, _, _ in checked if spec), None)

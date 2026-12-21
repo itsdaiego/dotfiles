@@ -286,6 +286,29 @@ class RenderStackTests(unittest.TestCase):
         self.assertEqual(stack.refresh_stack(out, **opts), [])
         self.assertEqual(json.loads((out / "stack.json").read_text())["items"][1]["summary"], "Adds the b module.")
 
+    def test_risk_shows_pending_then_arrives_later_without_a_spec_change(self) -> None:
+        manifest = self.manifest()
+        data = json.loads(manifest.read_text())
+        data["risk"] = True
+        manifest.write_text(json.dumps(data))
+        out = self.work / "out"
+        opts = {"themes_dir": None, "fonts": {"ui": [], "code": []}, "browser_zoom": 1.0}
+        stack.render_stack(manifest, out, **opts)
+        page = code_map.extract_payload((out / "mr-12" / "index.html").read_text())
+        self.assertEqual(page["stack"]["items"][1]["risk"], {"pending": True})
+        risk = {"level": "medium", "attention": "Should review", "jev": "medium", "reason": "New webhook route."}
+        data["items"][1]["risk"] = risk
+        manifest.write_text(json.dumps(data))
+        self.assertEqual(stack.refresh_stack(out, **opts), [])
+        written = json.loads((out / "stack.json").read_text())
+        self.assertEqual(written["items"][1]["risk"], risk)
+        self.assertEqual(written["items"][0]["risk"], {"pending": True})
+
+    def test_a_stack_without_risk_carries_no_risk_chip(self) -> None:
+        out = self.work / "out"
+        stack.render_stack(self.manifest(), out, themes_dir=None, fonts={"ui": [], "code": []}, browser_zoom=1.0)
+        self.assertIsNone(json.loads((out / "stack.json").read_text())["items"][0]["risk"])
+
     def test_a_spec_diffed_against_the_wrong_base_is_refused(self) -> None:
         manifest = self.manifest()
         data = json.loads(manifest.read_text())

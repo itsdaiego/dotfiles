@@ -331,7 +331,8 @@ def stack_status(stack_dir: Path) -> dict:
         page = stack_dir / entry["dir"] / "index.html"
         items.append({
             "dir": entry["dir"], "iid": entry.get("iid"), "ready": bool(entry.get("ready", True)),
-            "summary": entry.get("summary", ""), "version": page.stat().st_mtime if page.is_file() else 0,
+            "summary": entry.get("summary", ""), "risk": entry.get("risk"),
+            "version": page.stat().st_mtime if page.is_file() else 0,
         })
     return {"title": state.get("title", ""), "items": items}
 
