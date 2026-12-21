@@ -552,6 +552,116 @@ class DiscoverTests(unittest.TestCase):
         self.assertEqual(code_map_serve.discover_maps(self.root, self.registry), [])
 
 
+class ArchiveTests(unittest.TestCase):
+    """/tmp is cleared by macOS, so the hub keeps its own copy of every map it lists."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "code-maps"
+        self.registry = Path(self.tmp.name) / "maps.json"
+        self.archive = Path(self.tmp.name) / "archive"
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def discover(self) -> list[dict]:
+        return code_map_serve.discover_maps(self.root, self.registry, self.archive)
+
+    def test_a_map_is_still_listed_from_its_saved_copy_after_its_folder_is_deleted(self) -> None:
+        import shutil
+
+        _write_map(self.root / "chess" / "index.html", "How chess works")
+        code_map_serve.register_map(self.root / "chess" / "index.html", self.registry, self.root, profile="pi-personal")
+        self.discover()
+        shutil.rmtree(self.root / "chess")
+        [entry] = self.discover()
+        self.assertEqual((entry["id"], entry["title"], entry["archived"]), ("chess", "How chess works", True))
+        self.assertEqual(entry["profile"], "pi-personal")
+        self.assertTrue(Path(entry["path"]).is_relative_to(self.archive.resolve()))
+
+    def test_a_stack_is_saved_with_every_mr_page(self) -> None:
+        import shutil
+
+        _write_stack(self.root / "stacks" / "adobe" / "out", "Adobe stack")
+        self.discover()
+        shutil.rmtree(self.root / "stacks")
+        [entry] = self.discover()
+        self.assertEqual((entry["id"], entry["kind"], entry["pages"]), ("stacks-adobe", "stack", 2))
+        self.assertTrue((Path(entry["path"]) / "mr-2" / "index.html").is_file())
+
+    def test_a_re_rendered_map_refreshes_its_saved_copy(self) -> None:
+        page = self.root / "chess" / "index.html"
+        _write_map(page, "First title")
+        os.utime(page, (1000, 1000))
+        self.discover()
+        _write_map(page, "Second title")
+        os.utime(page, (2000, 2000))
+        self.discover()
+        self.assertIn("Second title", (self.archive / "chess" / "index.html").read_text())
+
+    def test_a_live_map_is_listed_once_with_its_original_path(self) -> None:
+        _write_map(self.root / "chess" / "index.html", "How chess works")
+        self.discover()
+        [entry] = self.discover()
+        self.assertEqual((entry["archived"], entry["path"]), (False, str((self.root / "chess" / "index.html").resolve())))
+
+
+class MetadataTests(unittest.TestCase):
+    """What the home page needs to group maps by feature and link each one to its MRs."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "code-maps"
+        self.registry = Path(self.tmp.name) / "maps.json"
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def discover(self) -> list[dict]:
+        return code_map_serve.discover_maps(self.root, self.registry)
+
+    def test_a_stack_lists_each_mr_with_its_link_title_and_summary(self) -> None:
+        folder = self.root / "stacks" / "adobe" / "out"
+        _write_stack(folder, "Adobe stack")
+        state = json.loads((folder / "stack.json").read_text())
+        state["items"][0].update(url="https://code.example/one", title="feat: OAuth",
+                                 summary="Adds the OAuth client.", state="merged")
+        (folder / "stack.json").write_text(json.dumps(state))
+        [entry] = self.discover()
+        first = entry["items"][0]
+        self.assertEqual((first["iid"], first["url"], first["title"], first["summary"], first["state"]),
+                         (1, "https://code.example/one", "feat: OAuth", "Adds the OAuth client.", "merged"))
+        self.assertEqual(entry["group"], "Adobe stack")
+
+    def test_a_map_carries_its_summary_and_the_repository_behind_its_worktree(self) -> None:
+        _write_map(self.root / "review" / "index.html", "Intake defaults", repo="/tmp/worktrees/butler/review-1")
+        [entry] = self.discover()
+        self.assertEqual((entry["summary"], entry["repo"], entry["group"]), ("s", "butler", "butler"))
+
+    def test_feature_and_links_given_to_serve_group_and_link_the_map(self) -> None:
+        page = self.root / "review" / "index.html"
+        _write_map(page, "Intake defaults")
+        code_map_serve.register_map(page, self.registry, self.root, feature="Intake setup",
+                                    links=["https://github.example/o/r/pull/7"])
+        [entry] = self.discover()
+        self.assertEqual(entry["group"], "Intake setup")
+        self.assertEqual(entry["links"], [{"label": "PR 7", "url": "https://github.example/o/r/pull/7"}])
+
+    def test_registering_again_without_a_feature_keeps_the_one_already_set(self) -> None:
+        page = self.root / "review" / "index.html"
+        _write_map(page, "Intake defaults")
+        code_map_serve.register_map(page, self.registry, self.root, feature="Intake setup")
+        code_map_serve.register_map(page, self.registry, self.root)
+        self.assertEqual(self.discover()[0]["group"], "Intake setup")
+
+    def test_set_map_meta_moves_a_map_to_another_group_and_clears_it(self) -> None:
+        _write_map(self.root / "chess" / "index.html", "How chess works")
+        code_map_serve.set_map_meta(self.registry, "chess", feature="Puzzles")
+        self.assertEqual(self.discover()[0]["group"], "Puzzles")
+        code_map_serve.set_map_meta(self.registry, "chess", feature="")
+        self.assertEqual(self.discover()[0]["group"], "tmp")
+
+
 class HubTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -642,6 +752,31 @@ class HubTests(unittest.TestCase):
             free = s.getsockname()[1]
         self.assertFalse(code_map_serve.hub_alive(free))
 
+    def post(self, path: str, body: dict, headers: dict | None = None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request("POST", path, body=json.dumps(body), headers={"Content-Type": "application/json", **(headers or {})})
+        resp = conn.getresponse()
+        data = resp.read()
+        conn.close()
+        return resp.status, data
+
+    def test_the_home_page_groups_maps_and_shows_their_summary(self) -> None:
+        code_map_serve.set_map_meta(self.registry, "chess", feature="Chess puzzles")
+        body = self.get("/")[2].decode()
+        self.assertIn('data-group="Chess puzzles"', body)
+        self.assertIn('data-group="Adobe stack"', body)
+        self.assertIn('href="/m/stacks-adobe/mr-2/"', body)
+
+    def test_the_home_page_moves_a_map_to_another_group(self) -> None:
+        origin = {"Origin": f"http://127.0.0.1:{self.port}"}
+        status, _ = self.post("/api/hub/meta", {"ids": ["chess"], "feature": "Chess"}, origin)
+        self.assertEqual(status, 403)
+        status, _ = self.post("/api/hub/meta", {"ids": ["chess"], "feature": "Chess"},
+                              {**origin, "X-Code-Map-Token": "tok"})
+        self.assertEqual(status, 200)
+        maps = json.loads(self.get("/api/maps")[2])["maps"]
+        self.assertEqual(next(m for m in maps if m["id"] == "chess")["group"], "Chess")
+
     def test_a_chat_uses_the_profile_its_map_was_registered_with(self) -> None:
         code_map_serve.register_map(self.root / "chess" / "index.html", self.registry, self.root, profile="pi-personal")
         self.assertEqual(self.server.site("chess").profile, "pi-personal")
@@ -666,6 +801,25 @@ class HubPortTests(unittest.TestCase):
 
     def test_serve_takes_an_optional_target(self) -> None:
         self.assertIsNone(code_map.build_parser().parse_args(["serve"]).html)
+
+    def test_serve_takes_a_feature_and_mr_links(self) -> None:
+        args = code_map.build_parser().parse_args(
+            ["serve", "x.html", "--feature", "Intake", "--link", "https://a", "--link", "https://b"])
+        self.assertEqual((args.feature, args.link), ("Intake", ["https://a", "https://b"]))
+
+    def test_port_holder_names_what_holds_a_busy_port(self) -> None:
+        import socket
+
+        with socket.socket() as busy:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen()
+            port = busy.getsockname()[1]
+            self.assertIsNotNone(code_map_serve.port_holder(port))
+        self.assertIsNone(code_map_serve.port_holder(port))
+
+    def test_the_archive_lives_outside_tmp_unless_overridden(self) -> None:
+        self.assertEqual(code_map_serve.archive_root({}), Path.home() / ".local" / "share" / "code-maps")
+        self.assertEqual(code_map_serve.archive_root({"CODE_MAP_ARCHIVE": "/x"}), Path("/x"))
 
 
 if __name__ == "__main__":
