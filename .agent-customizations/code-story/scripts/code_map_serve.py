@@ -26,6 +26,8 @@ import json
 import os
 import re
 import secrets
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -387,6 +389,12 @@ def registry_path(env: dict | None = None) -> Path:
     return Path(env.get("CODE_MAP_REGISTRY") or Path.home() / ".config" / "code-map" / "maps.json")
 
 
+def archive_root(env: dict | None = None) -> Path:
+    """Where the hub keeps a copy of every map it lists. macOS clears /tmp, and this folder survives that."""
+    env = os.environ if env is None else env
+    return Path(env.get("CODE_MAP_ARCHIVE") or Path.home() / ".local" / "share" / "code-maps")
+
+
 def map_target(path: Path) -> Path | None:
     """A rendered map's index.html, or a render-stack folder. None for anything else."""
     path = Path(path).expanduser()
@@ -439,8 +447,16 @@ def _scan(root: Path) -> list[Path]:
 _DESCRIBED: dict[tuple[str, float], dict | None] = {}
 
 
+def _repo_label(repo: str, fallback: str = "") -> str:
+    """The repository's name, also for a worktree under /tmp/worktrees/<repository>/<task>."""
+    parts = Path(repo).parts
+    if "worktrees" in parts[:-1]:
+        return parts[parts.index("worktrees") + 1]
+    return fallback or Path(repo).name
+
+
 def _describe(target: Path) -> dict | None:
-    """Title, kind, and age of a map, cached until its file changes. None when it is not a code map."""
+    """Title, summary, MRs, and age of a map, cached until its file changes. None when it is not a code map."""
     try:
         if target.is_dir():
             state_file = target / "stack.json"
@@ -452,7 +468,15 @@ def _describe(target: Path) -> dict | None:
                 first = _describe(target / items[0]["dir"] / "index.html") if items else None
                 _DESCRIBED[key] = {
                     "kind": "stack", "title": state.get("title") or target.name, "pages": len(items),
-                    "repo": (first or {}).get("repo", ""), "mode": "diff",
+                    "repo": (first or {}).get("repo", ""), "mode": "diff", "summary": state.get("summary") or "",
+                    "items": [
+                        {
+                            "dir": item["dir"], "iid": item.get("iid"), "title": item.get("title") or "",
+                            "url": item.get("url") or "", "state": item.get("state") or "",
+                            "summary": item.get("summary") or "", "ready": bool(item.get("ready", True)),
+                        }
+                        for item in items
+                    ],
                 }
             info = _DESCRIBED[key]
             pages = [target / item["dir"] / "index.html" for item in json.loads(state_file.read_text()).get("items", [])]
@@ -468,8 +492,10 @@ def _describe(target: Path) -> dict | None:
             else:
                 _DESCRIBED[key] = {
                     "kind": "map", "title": payload.get("title") or target.parent.name, "pages": 1,
-                    "repo": payload.get("repoName") or Path(payload.get("repo") or "").name,
+                    "repo": _repo_label(payload.get("repo") or "", payload.get("repoName") or ""),
                     "mode": payload.get("mode", "source"),
+                    "summary": payload.get("summary") or payload.get("question") or "",
+                    "head": (payload.get("head") or payload.get("ref") or "")[:8], "items": [],
                 }
         info = _DESCRIBED[key]
         return info and {**info, "updated": stamp}
@@ -480,17 +506,52 @@ def _describe(target: Path) -> dict | None:
 def _load_registry(registry: Path) -> dict:
     try:
         data = json.loads(Path(registry).read_text())
-        return data if isinstance(data.get("maps"), dict) else {"maps": {}}
+        if not isinstance(data.get("maps"), dict):
+            return {"maps": {}, "meta": {}}
+        if not isinstance(data.get("meta"), dict):
+            data["meta"] = {}
+        return data
     except (OSError, ValueError, AttributeError):
-        return {"maps": {}}
+        return {"maps": {}, "meta": {}}
+
+
+def _save_registry(registry: Path, data: dict) -> None:
+    registry = Path(registry)
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    tmp = registry.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2))
+    tmp.replace(registry)
 
 
 _REGISTRY_LOCK = threading.Lock()
 
 
+def link_label(url: str) -> str:
+    """A short name for a link: "MR 12" for a GitLab merge request, "PR 12" for a GitHub pull request."""
+    for pattern, label in ((r"/merge_requests/(\d+)", "MR"), (r"/pull/(\d+)", "PR"), (r"/issues?/(\w+-?\d+)", "Issue")):
+        found = re.search(pattern, url)
+        if found:
+            return f"{label} {found.group(1)}"
+    parsed = urlparse(url)
+    return parsed.netloc or url
+
+
+def _update_meta(meta: dict, *, feature: str | None = None, links: list[str] | None = None) -> None:
+    """Change one map's feature group and links. An empty feature removes the map's own group."""
+    if feature is not None:
+        if feature.strip():
+            meta["feature"] = feature.strip()[:120]
+        else:
+            meta.pop("feature", None)
+    for url in links or []:
+        url = url.strip()
+        if url and url not in meta.setdefault("links", []):
+            meta["links"].append(url)
+
+
 def register_map(
     target: Path, registry: Path, root: Path, *, profile: str | None = None, model: str | None = None,
-    thinking: str | None = None, risk: bool = False,
+    thinking: str | None = None, risk: bool = False, feature: str | None = None, links: list[str] | None = None,
 ) -> str:
     """Remember a map and how to chat about it, so the hub lists it and uses the right Pi profile."""
     resolved = map_target(Path(target))
@@ -508,21 +569,72 @@ def register_map(
             "path": str(resolved), "profile": profile, "model": model, "thinking": thinking, "risk": bool(risk),
             "added": time.time(),
         }
-        registry = Path(registry)
-        registry.parent.mkdir(parents=True, exist_ok=True)
-        tmp = registry.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2))
-        tmp.replace(registry)
+        if feature or links:
+            _update_meta(data["meta"].setdefault(chosen, {}), feature=feature, links=links)
+        _save_registry(registry, data)
     return chosen
 
 
-def discover_maps(root: Path, registry: Path) -> list[dict]:
-    """Every map the hub can serve, newest first: rendered under the maps root, or registered by `serve`."""
+def set_map_meta(registry: Path, map_ids: str | list[str], *, feature: str | None = None,
+                 links: list[str] | None = None) -> None:
+    """Move maps to a feature group or add links to them, from `serve` or the hub's home page."""
+    with _REGISTRY_LOCK:
+        data = _load_registry(registry)
+        for one in [map_ids] if isinstance(map_ids, str) else map_ids:
+            meta = data["meta"].setdefault(one, {})
+            _update_meta(meta, feature=feature, links=links)
+            if not meta:
+                del data["meta"][one]
+        _save_registry(registry, data)
+
+
+SOURCE_FILE = "source.json"
+
+
+def _map_files(target: Path) -> list[tuple[Path, Path]]:
+    """(source, name in the copy) for every file a map needs: its page, or a stack's state and MR pages."""
+    if not target.is_dir():
+        return [(target, Path("index.html"))]
+    names = [Path("stack.json"), Path("index.html")]
+    names += [Path(item["dir"]) / "index.html" for item in json.loads((target / "stack.json").read_text())["items"]]
+    return [(target / name, name) for name in names if (target / name).is_file()]
+
+
+def save_copy(entry: dict, archive: Path) -> None:
+    """Copy a map's pages into the archive when they changed, so the map stays listed after /tmp is cleared."""
+    folder = Path(archive) / entry["id"]
+    for source, name in _map_files(Path(entry["path"])):
+        copy = folder / name
+        stat = source.stat()
+        try:
+            kept = copy.stat()
+            if (kept.st_mtime, kept.st_size) == (stat.st_mtime, stat.st_size):
+                continue
+        except FileNotFoundError:
+            pass
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        partial = copy.with_name(copy.name + ".partial")
+        shutil.copy2(source, partial)
+        partial.replace(copy)
+    origin = {k: entry.get(k) for k in ("path", "profile", "model", "thinking")}
+    record = folder / SOURCE_FILE
+    try:
+        if json.loads(record.read_text()) == origin:
+            return
+    except (OSError, ValueError):
+        pass
+    record.write_text(json.dumps(origin, indent=2))
+
+
+def discover_maps(root: Path, registry: Path, archive: Path | None = None) -> list[dict]:
+    """Every map the hub can serve, newest first: rendered under the maps root, registered by `serve`,
+    or kept in the archive after its own folder was deleted. With an archive, every live map is copied there."""
     root = Path(root)
     by_path: dict[str, dict] = {}
     taken: set[str] = set()
+    data = _load_registry(registry)
 
-    def add(target: Path, wanted: str, options: dict) -> None:
+    def add(target: Path, wanted: str, options: dict, archived: bool = False) -> None:
         info = _describe(target)
         if info is None:
             return
@@ -531,20 +643,40 @@ def discover_maps(root: Path, registry: Path) -> list[dict]:
             n += 1
             chosen = f"{wanted}-{n}"
         taken.add(chosen)
+        meta = data["meta"].get(chosen, {})
+        group = meta.get("feature") or (info["title"] if info["kind"] == "stack" else info.get("repo")) or "Other"
         by_path[str(target)] = {
             "id": chosen, "path": str(target), **info,
             "profile": options.get("profile"), "model": options.get("model"),
-            "thinking": options.get("thinking"), "risk": bool(options.get("risk")),
+            "thinking": options.get("thinking"), "risk": bool(options.get("risk")) and not archived,
+            "archived": archived, "feature": meta.get("feature", ""), "group": group,
+            "links": [{"label": link_label(url), "url": url} for url in meta.get("links", [])],
         }
 
-    registered = _load_registry(registry)["maps"]
-    for reg_id, options in registered.items():
+    for reg_id, options in data["maps"].items():
         target = Path(options.get("path") or "")
         if target.exists():
             add(target, reg_id, options)
     for target in _scan(root):
         if str(target) not in by_path:
             add(target, map_id(target, root), {})
+    if archive is not None:
+        archive = Path(archive).resolve() if Path(archive).exists() else Path(archive)
+        for entry in list(by_path.values()):
+            try:
+                save_copy(entry, archive)
+            except (OSError, ValueError, KeyError):
+                pass
+        if archive.is_dir():
+            for folder in sorted(archive.iterdir()):
+                try:
+                    origin = json.loads((folder / SOURCE_FILE).read_text())
+                except (OSError, ValueError):
+                    continue
+                if origin.get("path") in by_path or folder.name in taken:
+                    continue
+                target = folder if (folder / "stack.json").is_file() else folder / "index.html"
+                add(target.resolve(), folder.name, origin, archived=True)
     return sorted(by_path.values(), key=lambda m: m["updated"], reverse=True)
 
 
@@ -626,9 +758,11 @@ class CodeMapServer(ThreadingHTTPServer):
     def __init__(
         self, address, handler, *, profile: str, pi_bin: str, token: str, home: Path,
         model: str = DEFAULT_MODEL, thinking: str = DEFAULT_THINKING, html_path: Path | None = None,
-        root: Path | None = None, registry: Path | None = None,
+        root: Path | None = None, registry: Path | None = None, archive: Path | None = None,
     ):
         super().__init__(address, handler)
+        # Without an archive (tests, one-map servers) nothing is copied out of the maps folder.
+        self.archive = Path(archive) if archive else None
         self.profile = profile
         self.pi_bin = pi_bin
         self.token = token
@@ -713,7 +847,7 @@ class CodeMapServer(ThreadingHTTPServer):
     def catalog(self, max_age: float = 2.0) -> list[dict]:
         stamp, maps = self._catalog
         if time.time() - stamp > max_age:
-            maps = discover_maps(self.root, self.registry)
+            maps = discover_maps(self.root, self.registry, self.archive)
             self._catalog = (time.time(), maps)
         return maps
 
@@ -746,7 +880,9 @@ class CodeMapServer(ThreadingHTTPServer):
         with self.lock:
             previous = self._sites.get(site_id)
             self._sites[site_id] = (key, site)
-        if site.is_stack and not (previous and previous[1].target == site.target and previous[1].is_stack):
+        # A saved copy has no specs left to re-render from, so it gets no watcher.
+        live = not entry.get("archived")
+        if live and site.is_stack and not (previous and previous[1].target == site.target and previous[1].is_stack):
             threading.Thread(target=site.watch_stack, args=(lambda: self._stopping,), daemon=True).start()
         return site
 
@@ -826,61 +962,169 @@ def _ago(seconds: float) -> str:
     return "just now"
 
 
-def hub_page(maps: list[dict], origin: str, now: float | None = None) -> str:
-    """The hub's home page: every map on this machine, newest first, each at an address that never changes."""
+def _group_maps(maps: list[dict]) -> list[tuple[str, list[dict]]]:
+    """Maps by group, the group with the newest map first, and the newest map first inside each group."""
+    groups: dict[str, list[dict]] = {}
+    for m in sorted(maps, key=lambda m: m["updated"], reverse=True):
+        groups.setdefault(m.get("group") or "Other", []).append(m)
+    return list(groups.items())
+
+
+def _hub_card(m: dict, now: float) -> str:
+    esc = html_lib.escape
+    kind = (f"stack · {m['pages']} MR{'' if m['pages'] == 1 else 's'}" if m["kind"] == "stack"
+            else f"{m.get('mode', 'map')} map")
+    chips = [f'<span class="chip kind">{esc(kind)}</span>']
+    if m.get("repo"):
+        chips.append(f'<span class="chip">{esc(m["repo"])}</span>')
+    if m.get("head"):
+        chips.append(f'<span class="chip mono">{esc(m["head"])}</span>')
+    if m.get("archived"):
+        chips.append('<span class="chip saved" title="The original folder is gone. This is the copy the hub kept.">'
+                     "saved copy</span>")
+    stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(m["updated"]))
+    chips.append(f'<span class="chip when" title="{stamp}">{_ago(now - m["updated"])}</span>')
+    links = "".join(
+        f'<a class="ext" href="{esc(link["url"])}" target="_blank" rel="noopener">{esc(link["label"])} ↗</a>'
+        for link in m.get("links") or []
+    )
+    search = [m.get("title"), m.get("summary"), m.get("repo"), m.get("id"), m.get("group"), m.get("path")]
+    mrs = ""
+    if m.get("items"):
+        rows = []
+        for item in m["items"]:
+            search += [item.get("title"), item.get("summary"), str(item.get("iid") or "")]
+            name = item.get("title") or item["dir"]
+            ext = (f'<a class="ext" href="{esc(item["url"])}" target="_blank" rel="noopener">MR {esc(str(item["iid"]))} ↗</a>'
+                   if item.get("url") else "")
+            state = f'<span class="chip">{esc(item["state"])}</span>' if item.get("state") else ""
+            pending = "" if item.get("ready", True) else '<span class="chip">being written</span>'
+            summary = f'<p class="mr-sum">{esc(item["summary"])}</p>' if item.get("summary") else ""
+            rows.append(
+                f'<li><div class="mr-line"><a class="mr-map" href="/m/{esc(m["id"])}/{esc(item["dir"])}/">{esc(name)}</a>'
+                f"{state}{pending}{ext}</div>{summary}</li>"
+            )
+        mrs = f'<details class="mrs" open><summary>MRs in this stack</summary><ol>{"".join(rows)}</ol></details>'
+    summary = f'<p class="summary">{esc(m["summary"])}</p>' if m.get("summary") else ""
+    haystack = " ".join(str(s) for s in search if s).lower()
+    return (
+        f'<article class="card" data-id="{esc(m["id"])}" data-search="{esc(haystack)}">'
+        f'<div class="top"><a class="title" href="/m/{esc(m["id"])}/">{esc(m["title"])}</a>{"".join(chips)}</div>'
+        f"{summary}{mrs}"
+        f'<div class="actions">{links}<button class="move" type="button">Move to group…</button>'
+        f'<button class="add-link" type="button">Add link…</button></div></article>'
+    )
+
+
+def hub_page(maps: list[dict], origin: str, now: float | None = None, token: str = "",
+             archive: Path | None = None) -> str:
+    """The hub's home page: every map on this machine, grouped by feature, each at an address that never changes."""
     now = time.time() if now is None else now
-    rows = []
-    for m in maps:
-        kind = (f"stack · {m['pages']} MR{'' if m['pages'] == 1 else 's'}" if m["kind"] == "stack"
-                else m.get("mode", "map"))
-        search = " ".join(str(m.get(k) or "") for k in ("title", "repo", "id", "path")).lower()
-        rows.append(
-            f'<a class="row" href="/m/{html_lib.escape(m["id"])}/" data-search="{html_lib.escape(search)}">'
-            f'<span class="title">{html_lib.escape(m["title"])}</span>'
-            f'<span class="kind">{html_lib.escape(kind)}</span>'
-            f'<span class="repo">{html_lib.escape(m.get("repo") or "")}</span>'
-            f'<span class="when" title="{time.strftime("%Y-%m-%d %H:%M", time.localtime(m["updated"]))}">'
-            f'{_ago(now - m["updated"])}</span>'
-            f'<span class="path">{html_lib.escape(m["path"])}</span></a>'
+    esc = html_lib.escape
+    sections = []
+    for name, members in _group_maps(maps):
+        ids = " ".join(m["id"] for m in members)
+        cards = "\n".join(_hub_card(m, now) for m in members)
+        count = f"{len(members)} map{'' if len(members) == 1 else 's'} · updated {_ago(now - members[0]['updated'])}"
+        sections.append(
+            f'<section class="group" data-group="{esc(name)}" data-ids="{esc(ids)}">'
+            f'<header><h2>{esc(name)}</h2><span class="count">{esc(count)}</span>'
+            f'<button class="rename" type="button">Rename group…</button></header>{cards}</section>'
         )
-    body = "\n".join(rows) or '<p class="empty">No maps yet. Render one with <code>code_map.py render</code>.</p>'
+    body = "\n".join(sections) or '<p class="empty">No maps yet. Render one with <code>code_map.py render</code>.</p>'
+    kept = f" Copies are kept in <code>{esc(str(archive))}</code>, so a map stays here after /tmp is cleared." if archive else ""
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>Code maps</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-:root {{ color-scheme: dark; --bg:#0d0d0d; --bg1:#161616; --fg:#d6cfc2; --muted:#8a8478; --accent:#cc6648; }}
+:root {{ color-scheme: dark; --bg:#0d0d0d; --bg1:#161616; --bg2:#1f1f1f; --line:#2a2a2a; --fg:#d6cfc2;
+  --muted:#8a8478; --dim:#5f5a52; --accent:#cc6648; }}
+@media (prefers-color-scheme: light) {{
+  :root {{ color-scheme: light; --bg:#f7f5f0; --bg1:#ffffff; --bg2:#efebe3; --line:#ddd6c8; --fg:#2b2823;
+    --muted:#6f685c; --dim:#9a9284; --accent:#b4502f; }}
+}}
 * {{ box-sizing: border-box; }}
-body {{ margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 -apple-system, "SF Pro Text", system-ui, sans-serif; }}
-main {{ max-width: 1100px; margin: 0 auto; padding: 40px 24px; }}
-h1 {{ font-size: 22px; margin: 0 0 4px; }}
-.sub {{ color: var(--muted); margin: 0 0 24px; }}
-code {{ font-family: "SF Mono", Menlo, monospace; font-size: 13px; }}
-input {{ width:100%; padding:10px 12px; margin-bottom:16px; background:var(--bg1); color:var(--fg);
-  border:1px solid #2a2a2a; border-radius:8px; font:inherit; }}
-input:focus {{ outline: none; border-color: var(--accent); }}
-.row {{ display:grid; grid-template-columns: 1fr auto auto 110px; gap: 2px 16px; padding: 12px 14px;
-  border-radius: 8px; color: inherit; text-decoration: none; border: 1px solid transparent; }}
-.row:hover, .row:focus {{ background: var(--bg1); border-color: #2a2a2a; outline: none; }}
-.title {{ font-weight: 600; }}
-.kind, .repo, .when {{ color: var(--muted); font-size: 13px; white-space: nowrap; }}
-.kind {{ color: var(--accent); }}
-.path {{ grid-column: 1 / -1; color: #5f5a52; font: 12px "SF Mono", Menlo, monospace; overflow-wrap: anywhere; }}
-.empty {{ color: var(--muted); }}
+body {{ margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 -apple-system, "SF Pro Text", system-ui, sans-serif; }}
+main {{ max-width: 1100px; margin: 0 auto; padding: 40px 24px 80px; }}
+h1 {{ font-size: 24px; margin: 0 0 4px; }}
+.sub {{ color: var(--muted); margin: 0 0 20px; }}
+code, .mono {{ font-family: "SF Mono", Menlo, monospace; font-size: 12.5px; }}
+input[type=search] {{ width:100%; padding:10px 12px; margin-bottom:24px; background:var(--bg1); color:var(--fg);
+  border:1px solid var(--line); border-radius:8px; font:inherit; }}
+input[type=search]:focus {{ outline:none; border-color:var(--accent); }}
+.group {{ margin: 0 0 32px; }}
+.group > header {{ display:flex; align-items:baseline; gap:12px; padding:0 4px 8px; border-bottom:1px solid var(--line);
+  margin-bottom:10px; }}
+.group h2 {{ font-size:17px; margin:0; }}
+.count {{ color:var(--muted); font-size:13px; flex:1; }}
+.card {{ background:var(--bg1); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin:0 0 10px; }}
+.top {{ display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; }}
+.title {{ font-weight:600; font-size:16px; color:var(--fg); text-decoration:none; margin-right:4px; }}
+.title:hover, .mr-map:hover {{ color:var(--accent); text-decoration:underline; }}
+.chip {{ font-size:12px; color:var(--muted); background:var(--bg2); border-radius:999px; padding:1px 8px; white-space:nowrap; }}
+.chip.kind {{ color:var(--accent); }}
+.chip.saved {{ border:1px dashed var(--dim); background:none; }}
+.summary {{ margin:8px 0 0; color:var(--fg); opacity:.9; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical;
+  overflow:hidden; }}
+.mrs {{ margin:10px 0 0; }}
+.mrs summary {{ cursor:pointer; color:var(--muted); font-size:13px; }}
+.mrs ol {{ margin:8px 0 0; padding-left:22px; }}
+.mrs li {{ margin:0 0 8px; }}
+.mr-line {{ display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; }}
+.mr-map {{ color:var(--fg); text-decoration:none; font-weight:500; }}
+.mr-sum {{ margin:2px 0 0; color:var(--muted); font-size:13.5px; display:-webkit-box; -webkit-line-clamp:2;
+  -webkit-box-orient:vertical; overflow:hidden; }}
+.actions {{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:10px; }}
+.ext {{ color:var(--accent); text-decoration:none; font-size:13px; }}
+.ext:hover {{ text-decoration:underline; }}
+button {{ font:inherit; font-size:12.5px; color:var(--muted); background:none; border:1px solid var(--line); border-radius:6px;
+  padding:2px 8px; cursor:pointer; }}
+button:hover {{ color:var(--fg); border-color:var(--muted); }}
+.actions button {{ opacity:0; transition:opacity .1s; }}
+.card:hover .actions button, .actions button:focus {{ opacity:1; }}
+.empty {{ color:var(--muted); }}
 </style></head>
 <body><main>
 <h1>Code maps</h1>
-<p class="sub">Every map on this machine, newest first. This address stays the same: <code>{html_lib.escape(origin)}/</code></p>
-<input id="q" type="search" placeholder="Filter by title, repository, or folder" autofocus>
+<p class="sub">Every map on this machine, grouped by feature. This address stays the same:
+<code>{esc(origin)}/</code>.{kept}</p>
+<input id="q" type="search" placeholder="Filter by title, summary, MR, repository, or group" autofocus>
 <div id="maps">
 {body}
 </div>
 </main>
 <script>
+const TOKEN = {json.dumps(token)};
 const q = document.getElementById("q");
 q.addEventListener("input", () => {{
   const words = q.value.toLowerCase().split(/\\s+/).filter(Boolean);
-  for (const row of document.querySelectorAll(".row")) {{
-    row.hidden = !words.every((w) => row.dataset.search.includes(w));
+  for (const group of document.querySelectorAll(".group")) {{
+    let shown = 0;
+    for (const card of group.querySelectorAll(".card")) {{
+      card.hidden = !words.every((w) => card.dataset.search.includes(w) || group.dataset.group.toLowerCase().includes(w));
+      if (!card.hidden) shown++;
+    }}
+    group.hidden = shown === 0;
+  }}
+}});
+async function save(body) {{
+  const r = await fetch("/api/hub/meta", {{ method: "POST",
+    headers: {{ "Content-Type": "application/json", "X-Code-Map-Token": TOKEN }}, body: JSON.stringify(body) }});
+  if (!r.ok) {{ alert("Could not save: " + ((await r.json().catch(() => ({{}}))).error || r.statusText)); return; }}
+  location.reload();
+}}
+document.addEventListener("click", (e) => {{
+  const group = e.target.closest(".group");
+  const card = e.target.closest(".card");
+  if (e.target.matches(".rename")) {{
+    const name = prompt("Group name for every map in this group (empty to undo):", group.dataset.group);
+    if (name !== null) save({{ ids: group.dataset.ids.split(" "), feature: name }});
+  }} else if (e.target.matches(".move")) {{
+    const name = prompt("Move this map to the group (empty to undo):", group.dataset.group);
+    if (name !== null) save({{ ids: [card.dataset.id], feature: name }});
+  }} else if (e.target.matches(".add-link")) {{
+    const url = prompt("Link to add (an MR, a ticket, a doc):", "https://");
+    if (url && url.startsWith("http") && url !== "https://") save({{ ids: [card.dataset.id], links: [url] }});
   }}
 }});
 </script>
@@ -962,7 +1206,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if self.server.is_hub:
             if url.path == "/":
-                html = hub_page(self.server.catalog(max_age=0), self.server.origin)
+                html = hub_page(self.server.catalog(max_age=0), self.server.origin, token=self.server.token,
+                                archive=self.server.archive)
                 return self._send(200, html.encode(), "text/html; charset=utf-8")
             if url.path == "/api/hub":
                 return self._json(200, {"hub": True, "version": HUB_VERSION, "port": self.server.port})
@@ -1049,6 +1294,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if parts == ["api", "prefs"]:
                 return self._json(200, _prefs_module().save_prefs(body))
+            if self.server.is_hub and site is None and parts == ["api", "hub", "meta"]:
+                known = {m["id"] for m in self.server.catalog(max_age=0)}
+                ids = [str(i) for i in body.get("ids") or [] if str(i) in known]
+                if not ids:
+                    return self._json(404, {"error": "no such map"})
+                feature = body.get("feature")
+                set_map_meta(self.server.registry, ids, feature=None if feature is None else str(feature),
+                             links=[str(u) for u in body.get("links") or [] if str(u).startswith("http")])
+                self.server._catalog = (0.0, [])
+                return self._json(200, {"ok": True, "ids": ids})
             if parts == ["api", "chat"]:
                 page = site.page(self.headers.get("X-Code-Map-Page", "")) if site else None
                 if page is None:
@@ -1153,15 +1408,36 @@ def make_hub(
     home: Path | None = None,
     model: str = DEFAULT_MODEL,
     thinking: str = DEFAULT_THINKING,
+    archive: Path | None = None,
 ) -> CodeMapServer:
-    """The machine's one code map server: every map under the maps root and every registered map."""
+    """The machine's one code map server: every map under the maps root, every registered map, and every
+    map kept in the archive."""
     profile = profile or launching_profile(home=home)
     agent_dir(profile, home)
     return CodeMapServer(
         ("127.0.0.1", hub_port() if port is None else port), Handler,
         profile=profile, pi_bin=pi_bin, token=token or secrets.token_urlsafe(24), home=home or Path.home(),
-        model=model, thinking=thinking, root=root, registry=registry,
+        model=model, thinking=thinking, root=root, registry=registry, archive=archive,
     )
+
+
+def port_holder(port: int) -> str | None:
+    """None when the port is free on 127.0.0.1, otherwise what holds it (from lsof when it can tell)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+            return None
+        except OSError:
+            pass
+    try:
+        out = subprocess.run(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fpc"],
+                             capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    pid = next((line[1:] for line in out.splitlines() if line.startswith("p")), "")
+    command = next((line[1:] for line in out.splitlines() if line.startswith("c")), "")
+    return f"{command} (pid {pid})" if pid else "another program"
 
 
 def hub_alive(port: int, timeout: float = 1.0) -> bool:
@@ -1200,6 +1476,7 @@ def _start_hub_in_background(port: int, idle_minutes: int, log: Path) -> bool:
 def serve(
     html_path: Path | None, profile: str | None, port: int, open_browser: bool, idle_minutes: int,
     model: str = DEFAULT_MODEL, thinking: str = DEFAULT_THINKING, risk: bool = False, foreground: bool = False,
+    feature: str | None = None, links: list[str] | None = None,
 ) -> int:
     """Make the map reachable on this machine's fixed port, starting the hub when nothing serves it yet."""
     port = port or hub_port()
@@ -1209,7 +1486,7 @@ def serve(
         try:
             site_id = register_map(
                 Path(html_path), registry, root, profile=profile or launching_profile(),
-                model=model, thinking=thinking, risk=risk,
+                model=model, thinking=thinking, risk=risk, feature=feature, links=links,
             )
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
@@ -1225,6 +1502,11 @@ def serve(
     if hub_alive(port):
         announce()
         return 0
+    holder = port_holder(port)
+    if holder is not None:
+        print(f"error: port {port} is taken by {holder}, which is not a code map hub. Stop it, or pick another "
+              f"port for every map with CODE_MAP_PORT=<port>.", file=sys.stderr)
+        return 1
     if not foreground:
         log = registry.parent / "hub.log"
         if not _start_hub_in_background(port, idle_minutes, log):
@@ -1236,7 +1518,7 @@ def serve(
     try:
         server = make_hub(
             port=port, root=root, registry=registry, profile=profile,
-            pi_bin=os.environ.get("CODE_MAP_PI_BIN", "pi"), model=model, thinking=thinking,
+            pi_bin=os.environ.get("CODE_MAP_PI_BIN", "pi"), model=model, thinking=thinking, archive=archive_root(),
         )
     except OSError as exc:
         print(f"error: port {port} is taken by something that is not a code map hub ({exc}). "

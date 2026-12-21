@@ -1003,6 +1003,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="run the hub in this process instead of starting it in the background")
     sv.add_argument("--risk", action="store_true",
                     help="for a stack: start the background risk job once every MR page is ready")
+    sv.add_argument("--feature", default=None,
+                    help="the group the hub's home page lists this map under (default: the stack or repository)")
+    sv.add_argument("--link", action="append", default=[],
+                    help="a link the home page shows with this map, such as its MR; repeat for more")
     ls = sub.add_parser("mrs", help="list MRs that match, across every page of GitLab results")
     ls.add_argument("--project", required=True, help="GitLab project path, such as group/repo")
     ls.add_argument("--state", default="opened", choices=["opened", "merged", "closed", "locked", "all"])
@@ -1069,6 +1073,7 @@ def main(argv: list[str] | None = None) -> int:
         return serve(
             Path(args.html) if args.html else None, args.profile, args.port, not args.no_open, args.idle_minutes,
             args.model, args.thinking, risk=args.risk, foreground=args.foreground,
+            feature=args.feature, links=args.link,
         )
     if args.command == "risk-stack":
         import code_map_risk
