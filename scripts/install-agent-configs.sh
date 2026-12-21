@@ -126,7 +126,11 @@ for old_review_risk_path in \
   "$HOME/.pi/agent/skills/walle-review-risk" \
   "$HOME/.pi/pi-personal/skills/walle-review-risk" \
   "$HOME/.claude/skills/walle-review-risk" \
-  "$HOME/.codex/skills/walle-review-risk"
+  "$HOME/.codex/skills/walle-review-risk" \
+  "$HOME/.pi/agent/skills/explainer" \
+  "$HOME/.pi/pi-personal/skills/explainer" \
+  "$HOME/.claude/skills/explainer" \
+  "$HOME/.codex/skills/explainer"
 do
   retire_renamed_path "$old_review_risk_path"
 done

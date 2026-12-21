@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an interactive, themed code map for the explainer and code-story skills.
+"""Build an interactive, themed code map for the code-story skill.
 
 The agent writes a small JSON spec that names the parts of the code that
 matter (nodes), the arrows between them (edges), the critical path, and a

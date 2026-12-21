@@ -1,59 +1,103 @@
 ---
 name: code-story
-description: Guide someone through an existing feature, component, or architecture visually. Draw an interactive code map that shows how data moves through the layers (UI, API, services, workers, schema), with arrows between the real functions, a numbered path in the order the system runs, and a themed code editor with a one-line note per important line. Then tell the story briefly in chat. Use when the user runs /code-story or asks "walk me through how X works", "tell me the story of X", "how does this worker/service/pipeline fit together", or "how is X defined and used". Read-only. Do not use for one MR or PR diff (review-story or explainer), a narrow "where does X get set" question (explainer), or a ticket or thread (read-issue).
+description: Explain code visually with an interactive code map, a layered graph of the real functions with arrows and a numbered critical path, beside a themed code editor, an explanation panel for each step, and a one-line note on each important line. Use when the user runs /code-story or /explainer, or asks how an MR, PR, branch, or commit works, how a feature or component works ("walk me through X", "how does X fit together"), or a narrow code question ("where does X get set", "why does this happen"). An MR, branch, or commit gets diff mode with its tests. A question about existing code gets source mode. Adds an MR risk assessment only when the prompt asks for risk. Read-only. Do not use for a short change digest (read-mr), a ticket or thread (read-issue), or a correctness review with findings (review-mr).
 ---
 
 # Code story
 
-Show how **code that already exists** works at one exact commit, as a picture a person can explore. The subject is a feature, a component (a worker, service, pipeline, agent tool, or provider integration), or a slice of architecture. The result has two parts:
+Explain code so a person can see it. Every answer produces two things:
 
-1. **A code map**: an interactive HTML page with a layered graph of the subject on the left and a read-only code editor on the right. It uses the user's Macmarchy theme and has a theme picker, and **Swap** puts the code on either side. The graph shows how the layers connect: UI to API, API to service, service to worker or queue, and everything to the schema it reads or writes. The numbered path follows one run from trigger to effect. Clicking a box opens the real source at its lines, and each important line carries a one-sentence note. Under the graph, an explanation panel tells that step's part of the story in a few paragraphs, with `L123` links into the code.
-2. **A short story in chat** that walks the numbered path and names the concrete use cases.
+1. **A code map.** This is one interactive HTML page. On the graph side, the code that matters is laid out by layer (UI, API, service, worker, domain, schema, tests). Arrows show calls and data flow, and the critical path is numbered. Under the graph, an explanation panel tells each step in a few paragraphs. Its `L123` links jump the editor to the lines the text talks about. On the code side, a read-only editor uses the user's Macmarchy theme and has a theme picker. **Swap** puts the code on either side. Each important line carries a one-sentence note.
+2. **A short chat answer.** It gives the summary, the path to the map, one line per step, and the use cases or test coverage.
 
-It is not a design review, a refactor proposal, or a list of files.
-
-## Renderer
-
-The map is drawn by the `explainer` skill's renderer. The path below is relative to this skill's directory:
+The map carries the detail, so keep the chat short. Read [references/code-map.md](references/code-map.md) before you write a spec. It documents the spec format, the commands, and the page.
 
 ```bash
-M=<this skill dir>/../explainer/scripts/code_map.py
+M=<this skill dir>/scripts/code_map.py
 ```
 
-The spec format, commands, and page features are in `../explainer/references/code-map.md`. Read it before you write a spec. Use source mode (`"mode": "source"`), and set `ref` to the pinned commit when the working tree has unrelated edits.
+## Pick the mode
 
-## What the story answers
+Choose the mode from the request. Say which one you picked.
 
-1. What is the subject for, and what problem does it solve for its callers?
-2. Where is it defined: the class, function, decorator, config, or schema that makes it exist?
-3. How is it wired up: what registers, schedules, routes to, or injects it, and what turns it on?
-4. How does one run go from its trigger to its final effect: a database write, a message, a network call, or a response?
-5. Who uses it, for which concrete use cases, and how does its output feed the next part of the system?
+- **Diff** applies to an MR, PR, branch, or commit. The map shows the change: changed files open as a diff, and unchanged callers open as source for context. Follow the critical path through the change. Add a `Tests` layer with the tests that lock the new behavior, and link each test to the code it checks with a dashed `asserts` edge. Say which changed behavior has no test. For a stacked branch, diff against its own base so earlier stacked work stays out. For a large MR, map the main runtime path and fold supporting changes (generated files, fixtures, docs) into the notes or the chat answer. Do not draw a box for every file. When an MR has independent parts, such as runtime code plus a one-time script, draw each part as its own flow. Put the main one in `path`, and mark the others with dashed edges.
+- **Focused** applies to a narrow question about existing code, such as "where does X get set" or "why does this happen". Use source mode, and draw only the chain that answers the question, from the entry point to where the value takes effect. Usually 4–8 nodes are enough.
+- **Tour** applies to "walk me through X", or how a feature, component, worker, or pipeline works. Use source mode, and show how the layers connect: definition and wiring, then the trigger, the run, the effect, and the consumers. Add 2–4 real use cases.
 
-For a worker, for example, the map shows the task definition and its input type, the registry that makes the worker pick it up, every place that enqueues it, the run with its retries and limits, what it writes, and the code that reads that result.
+## MR risk (opt-in)
 
-## Workflow
+Add a risk assessment only when the prompt asks for it, for example "include risk", "MR risk", "PR risk", "how risky is this", or "should I review this closely". Otherwise leave it out, and do not run `mr-risk`. An explanation is not a review. You may mention in one line that risk is available on request.
 
-1. **Pin the subject and the commit.** Restate the subject in one line. If the request could mean several things, pick the main one and say so, or ask. Default to the current checkout, and record its commit with `git rev-parse HEAD`. If relevant files have uncommitted edits, say whether the story includes them. For another branch, tag, or commit, open a read-only detached worktree under `/tmp/worktrees/<repository>/story-<slug>-<shortsha>`, following the `explainer` skill's worktree rules, and set the spec's `repo` to it.
-2. **Map the territory.** Find the subject's definition, its registration and wiring, its entry points (routes, webhooks, CLI commands, schedules, queue consumers, UI events, agent tool calls), its inputs (request bodies, DTOs, rows, env vars, feature toggles; name a secret's key, never its value), its effects, its consumers, and its tests. Read the repository's `AGENTS.md` and any architecture doc it points to first.
-   - **With a graph:** for Butler code, use the graph in the `mr-risk` skill's "Known graphs" table. Other repositories may have `graphify-out/graph.json` at their root. Use `graphify explain`, `graphify path`, or `graphify query --seed` as the `explainer` skill describes. Never cite a graph line number, and never build or rebuild a graph for a story.
-   - **Without a graph:** run `python3 "$M" scan <repo> --under <subdir>` for a file-level import graph. Then use `git grep -n` across snake_case, CamelCase, CONSTANT_CASE, and kebab-case forms. Read about 20 lines around each hit, and classify it as a definition, registration, caller, guard, consumer, or test. Search source for dynamic dispatch (registries, `getattr`, string task names), because an import graph misses it.
-3. **Choose the layers.** Pick the layers this code actually has, in the order data moves through them. For a full-stack feature, that may be `UI, API, Service, Worker, Schema`. For a pipeline, it may be `Trigger, Ingest, Transform, Store, Consumers`. For a library, it may be `Public API, Core, Adapters, External`. Put each node in exactly one layer. Schema, tables, and migrations go in the data layer, with notes on who writes and who reads them.
-4. **Find the causal thread.** Order the path the way the system runs: definition and wiring, then the trigger, the run, the effect, and the consumers. Do not order it by filename. When there are independent flows, such as a scheduled path and a manual path, draw both. Put the main flow in `path` and mark the other flow's links with dashed edges. Explain a design choice only when the code, tests, docs, or commit history support it.
-5. **Write the spec** at `/tmp/code-maps/<repository>-story-<slug>/spec.json`. Use 6–12 nodes, labeled edges that say what crosses them (`JSON`, `user_id`, `enqueue`, `upsert`, `props`), and the numbered path. Give every node on the path a `detail` of 2–4 short paragraphs: what this part does in the system, what it receives and from where, what it hands to the next step, and the definitions a reader needs to follow it. Link each line you discuss with `L123`. The detail panel carries the story, so the chat answer can stay short. Add a one-line note on each line a reader must understand: guards, branches, writes, outbound calls, retries, toggles, and the line that hands data to the next layer. Take every line number from a fresh read at the pinned commit.
-6. **Check and render.** Run `python3 "$M" check <spec> --show-notes`. Fix every error, and move or rewrite every note or `L123` detail link that does not describe the line beside it. Then render with `python3 "$M" render <spec> --out /tmp/code-maps/<repository>-story-<slug>/index.html --open`. If a browser tool is available, load the page once, and confirm it has no console errors and that the first step opens on the right lines.
-7. **Pick real use cases.** Choose two to four concrete use cases from real call sites, schedules, routes, or tests. Do not invent a use case the code does not have. If the subject has only one caller, say so.
-8. **Recheck.** Confirm the pinned commit has not moved. If it has, reread the cited lines and render again.
+When risk is asked for and the change is Butler code, load the `mr-risk` skill and follow it completely: its policy, its blast-radius script, and the TypeSafe Jev rules. Report the risk level, the Jev result or the skip reason, the review-attention label, and one concrete reason. Also put risk on the map. Add a paragraph that starts with `Risk:` to the `detail` of each node it touches, so the reason sits next to the code, and name the risky nodes in the chat answer. For a repository outside Butler, give a short risk read from the diff (what could break, who would notice, what tests cover it) and say that no policy applies.
+
+## Rules
+
+1. Get every line number from a fresh read (`grep -n`, `git grep -n`, Read, `sed -n 'A,Bp'`) at the exact commit. Never take one from memory, an earlier turn, or graph output.
+2. Trace the full chain, from the entry point a user or system triggers to where the value is used or leaves the process: a response, a DB write, a queue message, or a network call. When a value comes from an env var, secret, config, or DB row, show that node.
+3. Stay on the question. Add a guard, cache, retry, or fallback only when it changes the answer.
+4. Tag claims in the chat answer: **Verified** (you ran something, read a passing test, or checked runtime), **From code** (read only), or **Inferred** (neither, and say what would confirm it).
+5. Never print a secret's value. Name the variable, key, or path that holds it.
+6. Read only. Never run anything that writes, deletes, deploys, or spends money, and never comment on, approve, or edit an MR.
+
+## Worktree for the code
+
+The user wants to open the code you explain. Read it from a checkout they can open, not only from `git show` output.
+
+Add a worktree when the code is on a ref the current checkout does not have: an MR or PR branch, another branch, a tag, or a commit. Skip it when the current checkout already holds the code at the right state, or when the question is about the current working tree. If relevant files have uncommitted edits, say whether the map includes them.
+
+1. Resolve the ref to an exact commit. For an MR, take the head SHA and the diff base from the MR (`glab api projects/<project>/merge_requests/<iid>`, using `diff_refs.head_sha` and `diff_refs.base_sha`). For a branch, `git fetch origin <branch>`, then `git rev-parse origin/<branch>`.
+2. Reuse a worktree that is already at that commit (`git worktree list`). Otherwise create a detached one, so no branch is checked out twice and nothing can be pushed from it:
+
+   ```bash
+   git worktree add --detach /tmp/worktrees/<repository>/story-<slug>-<shortsha> <sha>
+   ```
+
+   `<slug>` is the MR number (`mr-23059`) or a short name.
+3. Read every file and take every line number from that worktree. Set the spec's `repo` to the worktree path.
+4. Treat the worktree as read-only. Leave it in place for the reader, and give the removal command (`git worktree remove <path>`). A forced removal needs the user's confirmation.
+
+If the fetch or the worktree command fails, say so. Point `repo` at a checkout that has both commits, because diff mode reads through `git show` and `git diff`, and say that no worktree exists.
+
+## Find the code
+
+Use the fastest map available, then confirm every step by reading the source.
+
+1. **An existing graphify graph.** For Butler code, the "Known graphs" table in the `mr-risk` skill lists each graph, its path prefix, and its coverage. Other repositories may have `graphify-out/graph.json` at their root. Set `G` to the graph's `graph.json`, then run:
+   - `graphify explain "<symbol>" --graph "$G"` to list callers (`<--`) and callees (`-->`).
+   - `graphify path "<from>" "<to>" --graph "$G"` for the shortest chain between two symbols.
+   - `graphify query "<question>" --seed "<symbol>" --graph "$G" --budget 1500` to walk outward from a known symbol. Always pass `--seed`.
+   - An ambiguous name exits with code 3 and lists the matches. Retry as `path::symbol` or the full node ID.
+   - If the pyenv shim cannot find `graphify`, run `pyenv whence graphify`, then set `PYENV_VERSION` to one of the versions it lists.
+
+   Graph paths are relative to the graph's prefix. Graph line numbers trail the commit in its `BUILT_FROM` file, and the extractor misses dynamic dispatch (registries, `getattr`, string task names). Never cite a graph line. When the graph disagrees with the code, the code wins, and you say the graph is stale. Never build or rebuild a graph for an explanation, and never write `graphify-out/` into the repository.
+2. **No graph.** Build the map yourself. `python3 "$M" scan <repo> --under <subdir>` gives a file-level import graph for Python and relative JS/TS imports. Then:
+   - `git grep -n -e <name> -e <CONSTANT> -e <kebab-name>` across snake_case, CamelCase, CONSTANT_CASE, kebab-case, and the HTTP header form.
+   - Read about 20 lines around each hit, and classify it as a definition, registration, caller, guard, consumer, or test.
+   - Walk callers up to a real entry point (route, task, schedule, CLI, UI event, agent tool call), and walk down to where the value takes effect.
+   - Search source for dynamic dispatch, because an import graph misses it.
+   - Find the tests: `git grep -n <name> -- '*test*'`.
+   - When history explains the shape, `git log -S '<identifier>' --format='%h %ad %s' --date=short | tail -1` finds the commit that introduced a name.
+3. **For an MR:** read the description, then the full diff (`git diff --stat <base> <head>`, then each file that matters), so no behavior change is missed. Every changed file that affects behavior belongs on the map, as a node or as a note inside one. Also read the repository's `AGENTS.md` for each directory you explain.
+
+## Build the map
+
+1. Write `/tmp/code-maps/<repository>-<slug>/spec.json` following [references/code-map.md](references/code-map.md):
+   - Use 5–12 nodes, with layers in the order data moves. Show changed types, enums, and validation in a `Schema` or `Types` layer. Show migrations, tables, and columns in a `Data` layer, with notes on who writes and who reads each one and whether existing rows need a backfill.
+   - Label every edge with what crosses it (`JSON`, `user_id`, `enqueue`, `upsert`, `props`).
+   - Give each node on the path a `detail` of 2–4 short paragraphs: what it does in this flow, what it receives and from where, what it hands to the next step, and what a reader would miss. In diff mode, also say what changed, why, and what could break. Link every line you discuss with `L123`.
+   - Add a one-line note on each line a reader must understand: guards, branches, writes, outbound calls, defaults, and the changed lines that matter. Use `"side": "old"` for a deleted line that explains a change.
+2. Run `python3 "$M" check <spec> --show-notes`. Fix every error. Read every preview line, and move or rewrite each note or `L123` link that does not describe the source line beside it.
+3. Run `python3 "$M" render <spec> --out /tmp/code-maps/<repository>-<slug>/index.html --open`. On a machine without `open`, give the path.
+4. If a browser tool is available, load the page once. Check that there are no console errors, that the boxes are readable, and that the first step opens on the right lines.
 
 ## Chat answer
 
-Keep it short, because the map carries the source.
+- **Summary**, in two to four sentences: what this does or enables, what triggers it, and where it ends. For an MR, keep this change separate from behavior inherited from the target branch.
+- **Map**: the absolute path of `index.html`, the mode, the repository and exact commit (or base..head), and the worktree path if you made one.
+- **Steps**: one line per numbered step, with a clickable absolute `path:start-end` citation. Show a short real source excerpt only for the one or two steps that decide the answer. Put the repository-relative `path:start-end` above it, and never stitch lines together with `...`.
+- **Tour mode:** **How it is used**, with 2–4 use cases. For each, give the trigger and its cited call site, the steps it passes through, and the result. Do not invent a use case. If there is one caller, say so.
+- **Diff mode:** **Data and database changes**, one line each ("No database changes" when there are none). **Tests**: what locks the behavior and what has no test. For a Butler MR with model-facing changes (prompts, tool descriptions, agent instructions), say whether the description has eval evidence for the current head.
+- **Risk**, only when asked. See "MR risk (opt-in)".
+- **Knobs and edges**, only for settings, toggles, limits, retries, or failure modes that change behavior. **Unclear**, only for real gaps.
 
-- **Orientation** in two or three sentences: what the subject is for, what triggers it, and where one run ends. Name the pinned commit and the worktree path if you made one.
-- **Map**: the absolute path of `index.html`, and one line on how to read it (layers are columns, the numbered path is the run, and clicking a line shows its note).
-- **The run, step by step**: one line per numbered step, because the detail panel already has the full explanation. Say what that piece does, what it receives and from where, and what it hands to the next step. Cite each step with a clickable absolute `path:start-end`. Show a short real source excerpt only for the one or two steps that carry the main idea. Put the repository-relative `path:start-end` above it, use a contiguous block, and never stitch lines together with `...`.
-- **How it is used**: the two to four use cases. For each, give the trigger and its cited call site, the steps it passes through, and the result.
-- **Knobs and edges**, only when settings, toggles, limits, retries, or failure modes change behavior. Cite each one.
-- **What is still unclear**, only for real gaps.
-
-Tag claims lightly: **Verified** for something you ran or observed, **From code** for something you read, and **Inferred** for anything else, with what would confirm it. Never run anything that writes, deletes, deploys, or spends money. Use plain words, and explain a project term the first time it matters.
+Before you answer, confirm the commit has not moved. Use short, plain, active-voice sentences. Define a project term the first time it matters. Keep identifiers, paths, and commands exact.

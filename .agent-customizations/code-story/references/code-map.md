@@ -1,13 +1,11 @@
 # Code map: spec format and renderer
 
-The `explainer` and `code-story` skills both draw an interactive code map: a layered graph of the code on the left, and a read-only code editor on the right. You describe the map in a JSON spec. `scripts/code_map.py` checks every file and line number against the checkout, pulls in the source or the diff, and writes one self-contained HTML page. The page needs no network access.
-
-The renderer lives in the `explainer` skill. From `code-story`, call it through the sibling skill directory: `<code-story skill dir>/../explainer/scripts/code_map.py`.
+The `code-story` skill draws an interactive code map: a layered graph of the code on the left, and a read-only code editor on the right. You describe the map in a JSON spec. `scripts/code_map.py` checks every file and line number against the checkout, pulls in the source or the diff, and writes one self-contained HTML page. The page needs no network access.
 
 ## Commands
 
 ```bash
-M=<explainer skill dir>/scripts/code_map.py
+M=<code-story skill dir>/scripts/code_map.py
 python3 "$M" scan <repo> --under <subdir>          # file-level import graph (JSON) when no graphify graph exists
 python3 "$M" check <spec.json> --show-notes        # validate and show every note beside its real source line
 python3 "$M" render <spec.json> --out <dir>/index.html --open

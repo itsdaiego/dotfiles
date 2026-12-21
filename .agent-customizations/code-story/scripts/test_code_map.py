@@ -1,4 +1,4 @@
-"""Tests for the code map renderer shared by the explainer and code-story skills."""
+"""Tests for the code map renderer used by the code-story skill."""
 
 import json
 import subprocess
