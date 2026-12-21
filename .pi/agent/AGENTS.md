@@ -60,6 +60,8 @@
 - `pi` and `pi-work` share the `~/.pi/agent` config root. Do not add configuration under `~/.pi/pi-work`.
 - `pi-personal` uses its own `~/.pi/pi-personal` root. Add shared Pi customizations under `.pi/agent/`, then link them from `pi-personal` when it needs them.
 - Keep `pi-personal` settings separate only when the difference is intentional.
+- Every subagent and every child Pi you launch (the `subagent` tool, a code map chat, or any other child process) runs on Opus 5.5: `pi-claude-cli/claude-opus-5-5`. Never use the profile's default model for it, because `pi-personal` defaults to a local model. Both profiles set `subagents.defaultModel` to that value.
+- Keep work and personal apart. From `pi` or `pi-work`, launch children with the `pi` profile (`~/.pi/agent`, the work Claude login). From `pi-personal`, launch them with the `pi-personal` profile (`~/.pi/pi-personal`, the personal Claude login). Do not pass a session's own `PI_*` variables, such as `PI_CLAUDE_CLI_CONFIG_DIR` or `PI_CODING_AGENT_SESSION_DIR`, to a child of the other profile.
 
 ## Pi session names
 
