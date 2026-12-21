@@ -41,7 +41,15 @@
     if (scale === 1) { root.removeProperty("--app-w"); root.removeProperty("--app-h"); return; }
     const v = viewport(); root.setProperty("--app-w", v.w + "px"); root.setProperty("--app-h", v.h + "px");
   }
-  window.addEventListener("resize", () => { fitApp(); window.scrollTo(0, 0); });
+  function fitHeader() {
+    const head = document.querySelector("header");
+    head.classList.remove("tight", "tighter");
+    if (head.scrollWidth > head.clientWidth + 1) head.classList.add("tight");
+    if (head.scrollWidth > head.clientWidth + 1) head.classList.add("tighter");
+  }
+  window.addEventListener("resize", () => { fitApp(); fitHeader(); window.scrollTo(0, 0); });
+  // scrollIntoView can scroll a container that hides its overflow; the app itself never scrolls.
+  document.querySelector(".app").addEventListener("scroll", (e) => { e.currentTarget.scrollLeft = 0; e.currentTarget.scrollTop = 0; });
   function browserZoom() { return IS_FIREFOX ? Number((BRIDGE && BRIDGE.browserZoom) || DATA.browserZoom || 1) : 1; }
   window.__cmScale = () => scale;
 
@@ -95,7 +103,7 @@
     document.documentElement.style.zoom = applied === 1 ? "" : String(applied);
     root.setProperty("--page-zoom", String(applied));
     scale = measureScale(); cw = 0;
-    fitApp();
+    fitApp(); requestAnimationFrame(fitHeader);
     if ("scrollRestoration" in history) history.scrollRestoration = "manual";
     window.scrollTo(0, 0);
     if (prefs.theme && DATA.themes.some((t) => t.slug === prefs.theme)) CM.applyTheme(prefs.theme);

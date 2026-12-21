@@ -95,3 +95,15 @@ header button.tool.on { color: var(--fg); border-color: var(--accent); }
 .cm-form .hint { flex: 1; color: var(--muted); font-size: 11px; }
 .cm-form .send { background: var(--accent); color: var(--bg); border: 0; border-radius: 6px; padding: 4px 12px; font: 600 12px var(--ui); cursor: pointer; }
 .cm-form .send.stop { background: var(--red); }
+
+/* Header that fits at any zoom: the title shrinks, and hints, then repo details, hide when space runs out. */
+.app { grid-template-columns: minmax(0, 1fr); }
+header { min-width: 0; overflow: hidden; }
+header h1 { min-width: 6em; flex: 0 1 auto; }
+header #meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+header.tight .hints { display: none; }
+header.tighter #meta, header.tighter #mode { display: none; }
+.filehead .path { min-width: 0; }
+.filehead .path > span:not(.cm-back):not(.counts):not(.seg) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; direction: rtl; text-align: left; }
+.tabs { min-width: 0; }
+header button, header select, .filehead .counts { white-space: nowrap; flex-shrink: 0; }
