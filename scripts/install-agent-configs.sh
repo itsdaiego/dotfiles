@@ -140,6 +140,9 @@ for pi_profile in agent pi-personal; do
   retire_renamed_path "$HOME/.pi/$pi_profile/prompts/ask-away.md"
 done
 
+# The diff-files extension and its Neovim default were removed from Pi.
+retire_renamed_path "$HOME/.pi/agent/extensions/diff-files-nvim.ts"
+
 for config_root in .ai .config/herdr/scripts .agent-customizations .codex .codex-personal .claude .pi .local/bin; do
   prepare_config_root "$config_root"
   git -C "$repo_dir" ls-files -- "$config_root" | while IFS= read -r relative_path; do
