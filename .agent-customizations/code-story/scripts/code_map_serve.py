@@ -5,15 +5,23 @@ chosen profile's agent folder, in the map's repository, with read-only tools
 (read, grep, find, ls) and no MCP servers. The page sends prompts (with pasted
 images) over a small JSON API and reads Pi's events as a server-sent stream.
 
-Safety: the server listens on 127.0.0.1 only. The page and every API call must
-carry a random per-launch token, and API calls must come from the page's own
-origin, so another site or tab cannot drive Pi. Pi's sessions are saved like
-any other session, so `/resume` in the repository lists them.
+Every map on a machine is served by one hub on a fixed port (7770, or
+CODE_MAP_PORT). Its home page lists every map under /tmp/code-maps and every
+map registered by `serve`, and each map keeps the address /m/<folder>/, so an
+old tab still works and nobody has to keep track of a URL.
+
+Safety: the server listens on 127.0.0.1 only and answers only requests whose
+Host is 127.0.0.1 or localhost, so a rebound DNS name cannot read a page. The
+page carries a random per-launch token, every API call must send it and come
+from the page's own origin, so another site or tab cannot drive Pi. Pi's
+sessions are saved like any other session, so `/resume` in the repository
+lists them.
 """
 
 from __future__ import annotations
 
 import hmac
+import html as html_lib
 import json
 import os
 import re
@@ -149,11 +157,12 @@ How to answer:
 """
 
 
-def page_config(token: str, profile: str, zoom_of=None, page: str = "") -> dict:
-    """What the page needs from the server: the API token, the profile, Firefox's zoom here, and its page name."""
+def page_config(token: str, profile: str, zoom_of=None, page: str = "", base: str = "") -> dict:
+    """What the page needs from the server: the API token, the profile, Firefox's zoom here, its page name,
+    and the path prefix of its map on the hub ("" for a map served at the root)."""
     if zoom_of is None:
         zoom_of = _prefs_module().firefox_zoom
-    return {"token": token, "profile": profile, "browserZoom": zoom_of("127.0.0.1"), "page": page}
+    return {"token": token, "profile": profile, "browserZoom": zoom_of("127.0.0.1"), "page": page, "base": base}
 
 
 def inject_bridge(html: str, config: dict) -> str:
@@ -177,6 +186,9 @@ class Chat:
         self.write_lock = threading.Lock()
         self.closed = False
         self.counter = 0
+        # Open event streams and the last time a page used this chat, so an abandoned chat can be closed.
+        self.streams = 0
+        self.last_seen = time.time()
         threading.Thread(target=self._read, daemon=True).start()
         threading.Thread(target=self._drain_stderr, daemon=True).start()
 
@@ -350,43 +362,215 @@ def load_pages(target: Path) -> tuple[dict[str, Page], list[str]]:
     return {"": Page("", target)}, [""]
 
 
-class CodeMapServer(ThreadingHTTPServer):
-    daemon_threads = True
+DEFAULT_HUB_PORT = 7770
+HUB_VERSION = 1
+# How deep under the maps folder to look for rendered maps (a stack's "out" folder is usually three deep).
+SCAN_DEPTH = 4
+
+
+def hub_port(env: dict | None = None) -> int:
+    """The one port every map on this machine is served from, so its address never changes."""
+    env = os.environ if env is None else env
+    try:
+        return int(env.get("CODE_MAP_PORT") or DEFAULT_HUB_PORT)
+    except ValueError:
+        return DEFAULT_HUB_PORT
+
+
+def maps_root(env: dict | None = None) -> Path:
+    env = os.environ if env is None else env
+    return Path(env.get("CODE_MAP_ROOT") or "/tmp/code-maps")
+
+
+def registry_path(env: dict | None = None) -> Path:
+    env = os.environ if env is None else env
+    return Path(env.get("CODE_MAP_REGISTRY") or Path.home() / ".config" / "code-map" / "maps.json")
+
+
+def map_target(path: Path) -> Path | None:
+    """A rendered map's index.html, or a render-stack folder. None for anything else."""
+    path = Path(path).expanduser()
+    if path.is_dir():
+        if (path / "stack.json").is_file():
+            return path.resolve()
+        if (path / "out" / "stack.json").is_file():
+            return (path / "out").resolve()
+        if (path / "index.html").is_file():
+            return (path / "index.html").resolve()
+        return None
+    return path.resolve() if path.is_file() else None
+
+
+def map_id(target: Path, root: Path) -> str:
+    """A short, stable name for a map: its folder under the maps root, without a trailing "out"."""
+    folder = target if target.is_dir() else target.parent
+    try:
+        parts = list(folder.resolve().relative_to(Path(root).resolve()).parts)
+    except ValueError:
+        parts = [folder.parent.name, folder.name] if folder.name == "out" else [folder.name]
+    if len(parts) > 1 and parts[-1] == "out":
+        parts = parts[:-1]
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", "-".join(parts)).strip("-.")
+    return slug or "map"
+
+
+def _scan(root: Path) -> list[Path]:
+    """Every rendered map and stack folder under the maps root."""
+    found: list[Path] = []
+    if not root.is_dir():
+        return found
+    base_depth = len(root.parts)
+    for current, dirs, files in os.walk(root):
+        here = Path(current)
+        if "stack.json" in files:
+            found.append(here.resolve())
+            dirs[:] = []
+            continue
+        if "index.html" in files and here != root:
+            found.append((here / "index.html").resolve())
+            dirs[:] = []
+            continue
+        if len(here.parts) - base_depth >= SCAN_DEPTH:
+            dirs[:] = []
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+    return found
+
+
+_DESCRIBED: dict[tuple[str, float], dict | None] = {}
+
+
+def _describe(target: Path) -> dict | None:
+    """Title, kind, and age of a map, cached until its file changes. None when it is not a code map."""
+    try:
+        if target.is_dir():
+            state_file = target / "stack.json"
+            stamp = state_file.stat().st_mtime
+            key = (str(target), stamp)
+            if key not in _DESCRIBED:
+                state = json.loads(state_file.read_text())
+                items = state.get("items", [])
+                first = _describe(target / items[0]["dir"] / "index.html") if items else None
+                _DESCRIBED[key] = {
+                    "kind": "stack", "title": state.get("title") or target.name, "pages": len(items),
+                    "repo": (first or {}).get("repo", ""), "mode": "diff",
+                }
+            info = _DESCRIBED[key]
+            pages = [target / item["dir"] / "index.html" for item in json.loads(state_file.read_text()).get("items", [])]
+            updated = max([stamp] + [p.stat().st_mtime for p in pages if p.is_file()])
+            return info and {**info, "updated": updated}
+        stamp = target.stat().st_mtime
+        key = (str(target), stamp)
+        if key not in _DESCRIBED:
+            try:
+                payload = _extract_payload(target.read_text(errors="replace"))
+            except Exception:
+                _DESCRIBED[key] = None
+            else:
+                _DESCRIBED[key] = {
+                    "kind": "map", "title": payload.get("title") or target.parent.name, "pages": 1,
+                    "repo": payload.get("repoName") or Path(payload.get("repo") or "").name,
+                    "mode": payload.get("mode", "source"),
+                }
+        info = _DESCRIBED[key]
+        return info and {**info, "updated": stamp}
+    except (OSError, ValueError, KeyError, IndexError):
+        return None
+
+
+def _load_registry(registry: Path) -> dict:
+    try:
+        data = json.loads(Path(registry).read_text())
+        return data if isinstance(data.get("maps"), dict) else {"maps": {}}
+    except (OSError, ValueError, AttributeError):
+        return {"maps": {}}
+
+
+_REGISTRY_LOCK = threading.Lock()
+
+
+def register_map(
+    target: Path, registry: Path, root: Path, *, profile: str | None = None, model: str | None = None,
+    thinking: str | None = None, risk: bool = False,
+) -> str:
+    """Remember a map and how to chat about it, so the hub lists it and uses the right Pi profile."""
+    resolved = map_target(Path(target))
+    if resolved is None:
+        raise ValueError(f"{target} is not a rendered code map or a render-stack folder")
+    with _REGISTRY_LOCK:
+        data = _load_registry(registry)
+        maps = data["maps"]
+        base = map_id(resolved, root)
+        chosen, n = base, 1
+        while chosen in maps and maps[chosen].get("path") != str(resolved):
+            n += 1
+            chosen = f"{base}-{n}"
+        maps[chosen] = {
+            "path": str(resolved), "profile": profile, "model": model, "thinking": thinking, "risk": bool(risk),
+            "added": time.time(),
+        }
+        registry = Path(registry)
+        registry.parent.mkdir(parents=True, exist_ok=True)
+        tmp = registry.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2))
+        tmp.replace(registry)
+    return chosen
+
+
+def discover_maps(root: Path, registry: Path) -> list[dict]:
+    """Every map the hub can serve, newest first: rendered under the maps root, or registered by `serve`."""
+    root = Path(root)
+    by_path: dict[str, dict] = {}
+    taken: set[str] = set()
+
+    def add(target: Path, wanted: str, options: dict) -> None:
+        info = _describe(target)
+        if info is None:
+            return
+        chosen, n = wanted, 1
+        while chosen in taken:
+            n += 1
+            chosen = f"{wanted}-{n}"
+        taken.add(chosen)
+        by_path[str(target)] = {
+            "id": chosen, "path": str(target), **info,
+            "profile": options.get("profile"), "model": options.get("model"),
+            "thinking": options.get("thinking"), "risk": bool(options.get("risk")),
+        }
+
+    registered = _load_registry(registry)["maps"]
+    for reg_id, options in registered.items():
+        target = Path(options.get("path") or "")
+        if target.exists():
+            add(target, reg_id, options)
+    for target in _scan(root):
+        if str(target) not in by_path:
+            add(target, map_id(target, root), {})
+    return sorted(by_path.values(), key=lambda m: m["updated"], reverse=True)
+
+
+class Site:
+    """One served map (a single page or a stack of MR pages) and the Pi settings its chats use."""
 
     def __init__(
-        self, address, handler, *, html_path: Path, profile: str, pi_bin: str, token: str, home: Path,
-        model: str = DEFAULT_MODEL, thinking: str = DEFAULT_THINKING,
+        self, site_id: str, target: Path, base: str, *, profile: str, model: str, thinking: str, risk: bool = False,
     ):
-        super().__init__(address, handler)
-        self.target = Path(html_path).resolve()
-        self.pages, self.order = load_pages(html_path)
+        self.id = site_id
+        self.target = Path(target).resolve()
+        self.base = base
+        self.pages, self.order = load_pages(self.target)
         self.profile = profile
-        self.pi_bin = pi_bin
-        self.token = token
-        self.home = home
         self.model = model
         self.thinking = thinking
-        self.chats: dict[str, Chat] = {}
-        self.lock = threading.Lock()
-        self.last_activity = time.time()
-        self.active_streams = 0
-        self._stopping = False
+        self.risk_job = risk
+        self._risk_started = False
 
     @property
     def is_stack(self) -> bool:
         return self.order != [""]
 
-    @property
-    def origin(self) -> str:
-        return f"http://127.0.0.1:{self.server_address[1]}"
-
-    def url(self) -> str:
-        return f"{self.origin}/?t={self.token}"
-
     def page(self, name: str) -> Page | None:
         return self.pages.get(name)
 
-    # --------------------------------------------------------- live stack
     def _spec_mtimes(self) -> dict[str, float | None]:
         state = json.loads((self.target / "stack.json").read_text())
         manifest = Path(state.get("manifest") or "")
@@ -397,10 +581,6 @@ class CodeMapServer(ThreadingHTTPServer):
             spec = (manifest.parent / item.get("spec", "")).resolve()
             out[f"mr-{item['iid']}"] = spec.stat().st_mtime if spec.is_file() else None
         return out
-
-    # Set by `serve --risk`: start the background risk job once every MR page has its map.
-    risk_job = False
-    _risk_started = False
 
     def maybe_start_risk(self, start: Any = None) -> bool:
         """Start the stack's background risk job once, after every page is ready. Returns whether it started."""
@@ -416,7 +596,7 @@ class CodeMapServer(ThreadingHTTPServer):
         (start or code_map_risk.detach)(["risk-stack", manifest], self.target / "risk-job.log")
         return True
 
-    def watch_stack(self, interval: float = 2.0, render_options: dict | None = None) -> None:
+    def watch_stack(self, stopping: Any, interval: float = 2.0, render_options: dict | None = None) -> None:
         """Re-render MR pages as their specs land, so an open stack fills in while maps are written.
 
         Each tick only reads file timestamps; the specs are read and checked only when one changed.
@@ -424,7 +604,7 @@ class CodeMapServer(ThreadingHTTPServer):
         import code_map_stack
 
         seen: dict[str, float | None] = {}
-        while not self._stopping:
+        while not stopping():
             try:
                 now = self._spec_mtimes()
                 if now != seen:
@@ -437,16 +617,150 @@ class CodeMapServer(ThreadingHTTPServer):
                 pass
             time.sleep(interval)
 
-    def start_chat(self, page: Page, title: str) -> Chat:
+
+class CodeMapServer(ThreadingHTTPServer):
+    """Serves either one map at the root (`make_server`) or every map on the machine (`make_hub`)."""
+
+    daemon_threads = True
+
+    def __init__(
+        self, address, handler, *, profile: str, pi_bin: str, token: str, home: Path,
+        model: str = DEFAULT_MODEL, thinking: str = DEFAULT_THINKING, html_path: Path | None = None,
+        root: Path | None = None, registry: Path | None = None,
+    ):
+        super().__init__(address, handler)
+        self.profile = profile
+        self.pi_bin = pi_bin
+        self.token = token
+        self.home = home
+        self.model = model
+        self.thinking = thinking
+        self.root = Path(root) if root else maps_root()
+        self.registry = Path(registry) if registry else registry_path()
+        self.default_site = (
+            Site("", html_path, "", profile=profile, model=model, thinking=thinking) if html_path is not None else None
+        )
+        self._sites: dict[str, tuple[tuple, Site]] = {}
+        self._catalog: tuple[float, list[dict]] = (0.0, [])
+        self.chats: dict[str, Chat] = {}
+        self.lock = threading.Lock()
+        self.last_activity = time.time()
+        self.active_streams = 0
+        self._stopping = False
+
+    # A server built by make_server serves one map; these names keep pointing at it.
+    @property
+    def is_hub(self) -> bool:
+        return self.default_site is None
+
+    @property
+    def target(self) -> Path:
+        return self.default_site.target
+
+    @property
+    def pages(self) -> dict[str, Page]:
+        return self.default_site.pages
+
+    @property
+    def order(self) -> list[str]:
+        return self.default_site.order
+
+    @property
+    def is_stack(self) -> bool:
+        return self.default_site is not None and self.default_site.is_stack
+
+    def page(self, name: str) -> Page | None:
+        return self.default_site.page(name)
+
+    @property
+    def risk_job(self) -> bool:
+        return bool(self.default_site and self.default_site.risk_job)
+
+    @risk_job.setter
+    def risk_job(self, value: bool) -> None:
+        if self.default_site is not None:
+            self.default_site.risk_job = value
+
+    def maybe_start_risk(self, start: Any = None) -> bool:
+        return self.default_site.maybe_start_risk(start) if self.default_site else False
+
+    def watch_stack(self, interval: float = 2.0, render_options: dict | None = None) -> None:
+        self.default_site.watch_stack(lambda: self._stopping, interval, render_options)
+
+    # ------------------------------------------------------------ addresses
+    @property
+    def port(self) -> int:
+        return self.server_address[1]
+
+    @property
+    def origin(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def origins(self) -> set[str]:
+        return {f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"}
+
+    def host_ok(self, host: str | None) -> bool:
+        """Only loopback names: a rebound DNS name reaching 127.0.0.1 carries its own Host and is refused."""
+        return (host or "") in {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
+
+    def url(self) -> str:
+        return f"{self.origin}/"
+
+    def map_url(self, site_id: str) -> str:
+        return f"{self.origin}/m/{site_id}/"
+
+    # ------------------------------------------------------------ the hub's maps
+    def catalog(self, max_age: float = 2.0) -> list[dict]:
+        stamp, maps = self._catalog
+        if time.time() - stamp > max_age:
+            maps = discover_maps(self.root, self.registry)
+            self._catalog = (time.time(), maps)
+        return maps
+
+    def site(self, site_id: str) -> Site | None:
+        if not self.is_hub:
+            return None
+        entry = next((m for m in self.catalog() if m["id"] == site_id), None)
+        if entry is None:
+            entry = next((m for m in self.catalog(max_age=0) if m["id"] == site_id), None)
+        if entry is None:
+            return None
+        target = Path(entry["path"])
+        settings = (
+            entry.get("profile") or self.profile, entry.get("model") or self.model,
+            entry.get("thinking") or self.thinking, entry.get("risk"),
+        )
+        # A single map is reloaded when it is re-rendered; a stack's own watcher keeps its pages fresh.
+        key = (str(target), settings, None if target.is_dir() else entry["updated"])
+        with self.lock:
+            cached = self._sites.get(site_id)
+            if cached and cached[0] == key:
+                return cached[1]
+        try:
+            site = Site(
+                site_id, target, f"/m/{site_id}", profile=settings[0], model=settings[1], thinking=settings[2],
+                risk=bool(settings[3]),
+            )
+        except (OSError, ValueError, KeyError):
+            return None
+        with self.lock:
+            previous = self._sites.get(site_id)
+            self._sites[site_id] = (key, site)
+        if site.is_stack and not (previous and previous[1].target == site.target and previous[1].is_stack):
+            threading.Thread(target=site.watch_stack, args=(lambda: self._stopping,), daemon=True).start()
+        return site
+
+    # ------------------------------------------------------------ chats
+    def start_chat(self, site: Site, page: Page, title: str) -> Chat:
         repo = page.repo
         if not repo.is_dir():
             raise RuntimeError(f"the map's repository {repo} is not on this machine")
         fd, name = tempfile.mkstemp(prefix="code-map-context-", suffix=".md")
         with os.fdopen(fd, "w") as f:
             f.write(map_context(page.payload, page.html_path))
-        env = child_env(dict(os.environ), self.profile, self.home)
+        env = child_env(dict(os.environ), site.profile, self.home)
         proc = subprocess.Popen(
-            pi_command(self.pi_bin, f"Code map: {title}", Path(name), self.model, self.thinking),
+            pi_command(self.pi_bin, f"Code map: {title}", Path(name), site.model, site.thinking),
             cwd=repo, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         chat = Chat(secrets.token_hex(8), proc, Path(name))
@@ -461,6 +775,14 @@ class CodeMapServer(ThreadingHTTPServer):
             return False
         chat.close()
         return True
+
+    def close_idle_chats(self, idle_seconds: float, now: float | None = None) -> list[str]:
+        """Stop the Pi of every chat no page has watched for a while. The server itself keeps running."""
+        now = time.time() if now is None else now
+        idle = [cid for cid, chat in list(self.chats.items()) if chat.streams == 0 and now - chat.last_seen > idle_seconds]
+        for chat_id in idle:
+            self.close_chat(chat_id)
+        return idle
 
     def shutdown_all(self) -> None:
         self._stopping = True
@@ -495,6 +817,77 @@ def _extract_payload(html: str) -> dict:
     return extract_payload(html)
 
 
+def _ago(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if seconds >= size:
+            n = seconds // size
+            return f"{n} {unit}{'s' if n != 1 else ''} ago"
+    return "just now"
+
+
+def hub_page(maps: list[dict], origin: str, now: float | None = None) -> str:
+    """The hub's home page: every map on this machine, newest first, each at an address that never changes."""
+    now = time.time() if now is None else now
+    rows = []
+    for m in maps:
+        kind = (f"stack · {m['pages']} MR{'' if m['pages'] == 1 else 's'}" if m["kind"] == "stack"
+                else m.get("mode", "map"))
+        search = " ".join(str(m.get(k) or "") for k in ("title", "repo", "id", "path")).lower()
+        rows.append(
+            f'<a class="row" href="/m/{html_lib.escape(m["id"])}/" data-search="{html_lib.escape(search)}">'
+            f'<span class="title">{html_lib.escape(m["title"])}</span>'
+            f'<span class="kind">{html_lib.escape(kind)}</span>'
+            f'<span class="repo">{html_lib.escape(m.get("repo") or "")}</span>'
+            f'<span class="when" title="{time.strftime("%Y-%m-%d %H:%M", time.localtime(m["updated"]))}">'
+            f'{_ago(now - m["updated"])}</span>'
+            f'<span class="path">{html_lib.escape(m["path"])}</span></a>'
+        )
+    body = "\n".join(rows) or '<p class="empty">No maps yet. Render one with <code>code_map.py render</code>.</p>'
+    return f"""<!doctype html>
+<html><head><meta charset="utf-8"><title>Code maps</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root {{ color-scheme: dark; --bg:#0d0d0d; --bg1:#161616; --fg:#d6cfc2; --muted:#8a8478; --accent:#cc6648; }}
+* {{ box-sizing: border-box; }}
+body {{ margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 -apple-system, "SF Pro Text", system-ui, sans-serif; }}
+main {{ max-width: 1100px; margin: 0 auto; padding: 40px 24px; }}
+h1 {{ font-size: 22px; margin: 0 0 4px; }}
+.sub {{ color: var(--muted); margin: 0 0 24px; }}
+code {{ font-family: "SF Mono", Menlo, monospace; font-size: 13px; }}
+input {{ width:100%; padding:10px 12px; margin-bottom:16px; background:var(--bg1); color:var(--fg);
+  border:1px solid #2a2a2a; border-radius:8px; font:inherit; }}
+input:focus {{ outline: none; border-color: var(--accent); }}
+.row {{ display:grid; grid-template-columns: 1fr auto auto 110px; gap: 2px 16px; padding: 12px 14px;
+  border-radius: 8px; color: inherit; text-decoration: none; border: 1px solid transparent; }}
+.row:hover, .row:focus {{ background: var(--bg1); border-color: #2a2a2a; outline: none; }}
+.title {{ font-weight: 600; }}
+.kind, .repo, .when {{ color: var(--muted); font-size: 13px; white-space: nowrap; }}
+.kind {{ color: var(--accent); }}
+.path {{ grid-column: 1 / -1; color: #5f5a52; font: 12px "SF Mono", Menlo, monospace; overflow-wrap: anywhere; }}
+.empty {{ color: var(--muted); }}
+</style></head>
+<body><main>
+<h1>Code maps</h1>
+<p class="sub">Every map on this machine, newest first. This address stays the same: <code>{html_lib.escape(origin)}/</code></p>
+<input id="q" type="search" placeholder="Filter by title, repository, or folder" autofocus>
+<div id="maps">
+{body}
+</div>
+</main>
+<script>
+const q = document.getElementById("q");
+q.addEventListener("input", () => {{
+  const words = q.value.toLowerCase().split(/\\s+/).filter(Boolean);
+  for (const row of document.querySelectorAll(".row")) {{
+    row.hidden = !words.every((w) => row.dataset.search.includes(w));
+  }}
+}});
+</script>
+</body></html>
+"""
+
+
 class Handler(BaseHTTPRequestHandler):
     server: CodeMapServer
     protocol_version = "HTTP/1.1"
@@ -515,14 +908,21 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, status: int, data: dict) -> None:
         self._send(status, json.dumps(data).encode())
 
+    def _redirect(self, location: str) -> None:
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def _query_token_ok(self) -> bool:
         token = (parse_qs(urlparse(self.path).query).get("t") or [""])[0]
         return hmac.compare_digest(token, self.server.token)
 
+    def _header_token_ok(self) -> bool:
+        return hmac.compare_digest(self.headers.get("X-Code-Map-Token", ""), self.server.token)
+
     def _api_ok(self) -> bool:
-        token = self.headers.get("X-Code-Map-Token", "")
-        origin = self.headers.get("Origin")
-        return hmac.compare_digest(token, self.server.token) and origin == self.server.origin
+        return self._header_token_ok() and self.headers.get("Origin") in self.server.origins()
 
     def _body(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
@@ -534,52 +934,82 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("expected a JSON object")
         return data
 
-    def _page(self) -> Page | None:
-        """The page that sent the request; a single map has one page named ""."""
-        return self.server.page(self.headers.get("X-Code-Map-Page", ""))
-
     def _chat(self, chat_id: str) -> Chat | None:
         return self.server.chats.get(chat_id)
+
+    def _route(self, path: str) -> tuple[Site | None, str | None]:
+        """Split `/m/<id>/rest` into its map and the rest. A one-map server keeps its map at the root."""
+        if path == "/m" or path.startswith("/m/"):
+            segments = path.split("/")
+            if len(segments) < 3 or not segments[2]:
+                return None, None
+            return self.server.site(segments[2]), "/" + "/".join(segments[3:])
+        if self.server.is_hub:
+            # A map rendered before the hub existed calls /api/... at the root; its page address says which map.
+            referer = urlparse(self.headers.get("Referer") or "")
+            if referer.netloc and self.server.host_ok(referer.netloc) and referer.path.startswith("/m/"):
+                segments = referer.path.split("/")
+                if len(segments) > 2 and segments[2]:
+                    return self.server.site(segments[2]), path
+            return None, path
+        return self.server.default_site, path
 
     # ------------------------------------------------------------- routes
     def do_GET(self) -> None:
         self.server.last_activity = time.time()
-        path = urlparse(self.path).path
-        parts = path.strip("/").split("/")
-        page_name = None
-        if path == "/":
-            page_name = ""
-        elif len(parts) == 1 and parts[0] in self.server.pages and path.endswith("/"):
-            page_name = parts[0]
-        elif len(parts) == 2 and parts[0] in self.server.pages and parts[1] == "index.html":
-            page_name = parts[0]
-        elif len(parts) == 1 and parts[0].startswith("mr-"):
-            return self._send(404, b"No such MR in this stack.", "text/plain")
-        if page_name is not None:
-            if not self._query_token_ok():
-                return self._send(403, b"Open the address that code_map.py serve printed.", "text/plain")
-            if page_name == "" and self.server.is_stack:
-                # A stack opens on its first MR.
-                self.send_response(302)
-                self.send_header("Location", f"/{self.server.order[0]}/?t={self.server.token}")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
-            page = self.server.page(page_name)
-            config = page_config(self.server.token, self.server.profile, page=page_name)
-            html = inject_bridge(page.html_path.read_text(), config)
-            return self._send(200, html.encode(), "text/html; charset=utf-8")
+        if not self.server.host_ok(self.headers.get("Host")):
+            return self._send(403, b"Open this page from 127.0.0.1 or localhost.", "text/plain")
+        url = urlparse(self.path)
+        if self.server.is_hub:
+            if url.path == "/":
+                html = hub_page(self.server.catalog(max_age=0), self.server.origin)
+                return self._send(200, html.encode(), "text/html; charset=utf-8")
+            if url.path == "/api/hub":
+                return self._json(200, {"hub": True, "version": HUB_VERSION, "port": self.server.port})
+            if url.path == "/api/maps":
+                return self._json(200, {"maps": self.server.catalog(max_age=0)})
+            segments = url.path.split("/")
+            if len(segments) == 3 and segments[1] == "m" and segments[2]:
+                # /m/<id> without its slash: relative links on the page need the slash.
+                return self._redirect(url.path + "/")
+        site, rest = self._route(url.path)
+        if rest is None or (site is None and not rest.startswith("/api/")):
+            return self._send(404, b"No such map. The list of maps is at /.", "text/plain")
+        parts = rest.strip("/").split("/")
+        if self.server.is_hub and site is not None and not url.path.startswith("/m/") and not rest.startswith("/api/"):
+            # An older stack page links to /mr-N/ at the root; send it to that MR under its map.
+            return self._redirect(f"{site.base}/{parts[0]}/" if parts[0] in site.pages else "/")
+        if site is not None:
+            page_name = None
+            if rest == "/":
+                page_name = ""
+            elif len(parts) == 1 and parts[0] in site.pages and rest.endswith("/"):
+                page_name = parts[0]
+            elif len(parts) == 2 and parts[0] in site.pages and parts[1] == "index.html":
+                page_name = parts[0]
+            elif len(parts) == 1 and parts[0].startswith("mr-"):
+                return self._send(404, b"No such MR in this stack.", "text/plain")
+            if page_name is not None:
+                if page_name == "" and site.is_stack:
+                    # A stack opens on its first MR.
+                    return self._redirect(f"{site.base}/{site.order[0]}/")
+                page = site.page(page_name)
+                config = page_config(self.server.token, site.profile, page=page_name, base=site.base)
+                html = inject_bridge(page.html_path.read_text(), config)
+                return self._send(200, html.encode(), "text/html; charset=utf-8")
         if parts[:1] == ["api"] and len(parts) == 2:
-            if not hmac.compare_digest(self.headers.get("X-Code-Map-Token", ""), self.server.token):
+            if not self._header_token_ok():
                 return self._json(403, {"error": "forbidden"})
-            query = parse_qs(urlparse(self.path).query)
+            query = parse_qs(url.query)
             if parts[1] == "prefs":
                 return self._json(200, _prefs_module().load_prefs())
+            if site is None:
+                return self._json(404, {"error": "no such map"})
             if parts[1] == "stack":
-                if not self.server.is_stack:
+                if not site.is_stack:
                     return self._json(404, {"error": "not a stack"})
-                return self._json(200, stack_status(self.server.target))
-            page = self._page()
+                return self._json(200, stack_status(site.target))
+            page = site.page(self.headers.get("X-Code-Map-Page", ""))
             if page is None:
                 return self._json(404, {"error": "no such page in this stack"})
             if parts[1] == "files":
@@ -606,9 +1036,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         self.server.last_activity = time.time()
-        if not self._api_ok():
+        if not self.server.host_ok(self.headers.get("Host")) or not self._api_ok():
             return self._json(403, {"error": "forbidden"})
-        parts = urlparse(self.path).path.strip("/").split("/")
+        site, rest = self._route(urlparse(self.path).path)
+        if rest is None:
+            return self._json(404, {"error": "no such map"})
+        parts = rest.strip("/").split("/")
         try:
             body = self._body()
         except (ValueError, json.JSONDecodeError) as exc:
@@ -617,11 +1050,11 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["api", "prefs"]:
                 return self._json(200, _prefs_module().save_prefs(body))
             if parts == ["api", "chat"]:
-                page = self._page()
+                page = site.page(self.headers.get("X-Code-Map-Page", "")) if site else None
                 if page is None:
                     return self._json(404, {"error": "no such page in this stack"})
-                chat = self.server.start_chat(page, str(body.get("title") or "question")[:120])
-                return self._json(200, {"id": chat.id, "profile": self.server.profile})
+                chat = self.server.start_chat(site, page, str(body.get("title") or "question")[:120])
+                return self._json(200, {"id": chat.id, "profile": site.profile})
             if len(parts) == 4 and parts[:2] == ["api", "chat"]:
                 chat_id, action = parts[2], parts[3]
                 if action == "close":
@@ -629,6 +1062,7 @@ class Handler(BaseHTTPRequestHandler):
                 chat = self._chat(chat_id)
                 if chat is None:
                     return self._json(404, {"error": "no such chat"})
+                chat.last_seen = time.time()
                 if action == "prompt":
                     images = [
                         {"type": "image", "data": str(img["data"]), "mimeType": str(img["mimeType"])}
@@ -662,6 +1096,7 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         index = after
         self.server.active_streams += 1
+        chat.streams += 1
         try:
             while not chat.closed:
                 with chat.cond:
@@ -681,6 +1116,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         finally:
             self.server.active_streams -= 1
+            chat.streams -= 1
+            chat.last_seen = time.time()
             self.server.last_activity = time.time()
 
 
@@ -695,6 +1132,7 @@ def make_server(
     model: str = DEFAULT_MODEL,
     thinking: str = DEFAULT_THINKING,
 ) -> CodeMapServer:
+    """A server for one map (or one stack folder) at the root. `serve` uses the hub instead."""
     profile = profile or launching_profile(home=home)
     agent_dir(profile, home)  # validate early
     return CodeMapServer(
@@ -704,31 +1142,117 @@ def make_server(
     )
 
 
-def serve(
-    html_path: Path, profile: str | None, port: int, open_browser: bool, idle_minutes: int,
-    model: str = DEFAULT_MODEL, thinking: str = DEFAULT_THINKING, risk: bool = False,
-) -> int:
-    server = make_server(
-        html_path, profile=profile, port=port, pi_bin=os.environ.get("CODE_MAP_PI_BIN", "pi"),
-        model=model, thinking=thinking,
+def make_hub(
+    *,
+    port: int | None = None,
+    root: Path | None = None,
+    registry: Path | None = None,
+    profile: str | None = None,
+    pi_bin: str = "pi",
+    token: str | None = None,
+    home: Path | None = None,
+    model: str = DEFAULT_MODEL,
+    thinking: str = DEFAULT_THINKING,
+) -> CodeMapServer:
+    """The machine's one code map server: every map under the maps root and every registered map."""
+    profile = profile or launching_profile(home=home)
+    agent_dir(profile, home)
+    return CodeMapServer(
+        ("127.0.0.1", hub_port() if port is None else port), Handler,
+        profile=profile, pi_bin=pi_bin, token=token or secrets.token_urlsafe(24), home=home or Path.home(),
+        model=model, thinking=thinking, root=root, registry=registry,
     )
-    server.risk_job = risk
-    if server.is_stack:
-        print(f"Serving a stack of {len(server.order)} MRs. Pages fill in as their specs land.", flush=True)
-        threading.Thread(target=server.watch_stack, daemon=True).start()
-    url = server.url()
-    print(f"Code map with Ask Pi ({server.profile}, {model}, {thinking} thinking): {url}", flush=True)
-    print(f"Stop it with Ctrl-C. It also stops, with every Pi it started, after {idle_minutes} minutes "
-          "with no page connected.", flush=True)
+
+
+def hub_alive(port: int, timeout: float = 1.0) -> bool:
+    """Whether a code map hub already answers on this port."""
+    import http.client
+
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        conn.request("GET", "/api/hub")
+        resp = conn.getresponse()
+        data = json.loads(resp.read() or b"{}") if resp.status == 200 else {}
+        conn.close()
+        return bool(data.get("hub"))
+    except (OSError, ValueError):
+        return False
+
+
+def _start_hub_in_background(port: int, idle_minutes: int, log: Path) -> bool:
+    """Start the hub as its own process, so it outlives the session that asked for it."""
+    log.parent.mkdir(parents=True, exist_ok=True)
+    script = Path(__file__).resolve().parent / "code_map.py"
+    with open(log, "ab") as out:
+        subprocess.Popen(
+            [sys.executable, str(script), "serve", "--foreground", "--no-open",
+             "--port", str(port), "--idle-minutes", str(idle_minutes)],
+            stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True,
+        )
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if hub_alive(port, timeout=0.5):
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def serve(
+    html_path: Path | None, profile: str | None, port: int, open_browser: bool, idle_minutes: int,
+    model: str = DEFAULT_MODEL, thinking: str = DEFAULT_THINKING, risk: bool = False, foreground: bool = False,
+) -> int:
+    """Make the map reachable on this machine's fixed port, starting the hub when nothing serves it yet."""
+    port = port or hub_port()
+    root, registry = maps_root(), registry_path()
+    site_id = None
+    if html_path is not None:
+        try:
+            site_id = register_map(
+                Path(html_path), registry, root, profile=profile or launching_profile(),
+                model=model, thinking=thinking, risk=risk,
+            )
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    url = f"http://127.0.0.1:{port}/" + (f"m/{site_id}/" if site_id else "")
+
+    def announce() -> None:
+        print(f"Code map: {url}", flush=True)
+        print(f"Every map on this machine: http://127.0.0.1:{port}/", flush=True)
+        if open_browser and sys.platform == "darwin":
+            subprocess.run(["open", url], check=False)
+
+    if hub_alive(port):
+        announce()
+        return 0
+    if not foreground:
+        log = registry.parent / "hub.log"
+        if not _start_hub_in_background(port, idle_minutes, log):
+            print(f"error: the code map hub did not start on port {port}; see {log}. "
+                  "If another program holds the port, set CODE_MAP_PORT.", file=sys.stderr)
+            return 1
+        announce()
+        return 0
+    try:
+        server = make_hub(
+            port=port, root=root, registry=registry, profile=profile,
+            pi_bin=os.environ.get("CODE_MAP_PI_BIN", "pi"), model=model, thinking=thinking,
+        )
+    except OSError as exc:
+        print(f"error: port {port} is taken by something that is not a code map hub ({exc}). "
+              "Set CODE_MAP_PORT or pass --port.", file=sys.stderr)
+        return 1
+    print(f"Code map hub ({server.profile} by default, {model}, {thinking} thinking) on http://127.0.0.1:{port}/",
+          flush=True)
+    print(f"Ask Pi chats close after {idle_minutes} minutes with no page watching them. Stop the hub with Ctrl-C.",
+          flush=True)
     if open_browser and sys.platform == "darwin":
         subprocess.run(["open", url], check=False)
 
     def watchdog() -> None:
-        while True:
+        while not server._stopping:
             time.sleep(30)
-            if server.active_streams == 0 and time.time() - server.last_activity > idle_minutes * 60:
-                server.shutdown_all()
-                return
+            server.close_idle_chats(idle_minutes * 60)
 
     threading.Thread(target=watchdog, daemon=True).start()
     try:

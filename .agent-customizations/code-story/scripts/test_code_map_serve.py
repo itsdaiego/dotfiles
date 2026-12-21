@@ -72,7 +72,7 @@ def _payload_html() -> str:
 class InjectTests(unittest.TestCase):
     def test_page_config_carries_the_browser_zoom_for_its_address(self) -> None:
         config = code_map_serve.page_config("tok", "pi", lambda host: 2.0)
-        self.assertEqual(config, {"token": "tok", "profile": "pi", "browserZoom": 2.0, "page": ""})
+        self.assertEqual(config, {"token": "tok", "profile": "pi", "browserZoom": 2.0, "page": "", "base": ""})
 
     def test_bridge_config_is_injected_before_the_payload_and_cannot_close_the_script(self) -> None:
         html = code_map_serve.inject_bridge(_payload_html(), {"token": "t</script>x", "profile": "pi"})
@@ -196,12 +196,18 @@ class ServerCase(unittest.TestCase):
 
 
 class ServerTests(ServerCase):
-    def test_page_needs_the_token_and_carries_the_bridge(self) -> None:
-        status, _ = self.request("GET", "/")
-        self.assertEqual(status, 403)
-        status, body = self.request("GET", "/?t=secret-token")
+    def test_page_opens_without_a_token_and_carries_the_bridge(self) -> None:
+        status, body = self.request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn(b"__CODE_MAP_BRIDGE__", body)
+        self.assertIn(b"secret-token", body)
+
+    def test_a_request_for_another_host_name_is_refused(self) -> None:
+        # A rebound DNS name reaches 127.0.0.1 with its own Host header; it must never read the token.
+        status, _ = self.request("GET", "/", headers={"Host": f"evil.example:{self.port}"})
+        self.assertEqual(status, 403)
+        status, _ = self.request("GET", "/", headers={"Host": f"localhost:{self.port}"})
+        self.assertEqual(status, 200)
 
     def test_api_rejects_a_missing_token_or_another_origin(self) -> None:
         status, _ = self.request("POST", "/api/chat", {"title": "x"})
@@ -416,15 +422,15 @@ class StackServerCase(unittest.TestCase):
 
 class StackServerTests(StackServerCase):
     def test_the_root_goes_to_the_first_mr(self) -> None:
-        status, location, _ = self.get("/?t=tok")
+        status, location, _ = self.get("/")
         self.assertEqual(status, 302)
-        self.assertEqual(location, "/mr-1/?t=tok")
+        self.assertEqual(location, "/mr-1/")
 
     def test_each_mr_page_is_served_with_its_page_name(self) -> None:
-        status, _, body = self.get("/mr-2/?t=tok")
+        status, _, body = self.get("/mr-2/")
         self.assertEqual(status, 200)
         self.assertIn(b'"page": "mr-2"', body)
-        status, _, _ = self.get("/mr-3/?t=tok")
+        status, _, _ = self.get("/mr-3/")
         self.assertEqual(status, 404)
 
     def test_file_reads_use_the_commit_of_the_page_that_asks(self) -> None:
@@ -487,6 +493,179 @@ class RiskJobTriggerTests(StackServerCase):
 
     def test_the_risk_job_waits_for_pages_still_being_written(self) -> None:
         self.assertEqual(self.started([True, False]), [])
+
+
+def _write_map(path: Path, title: str, repo: str = "/tmp", head: str = "abc123") -> None:
+    payload = {"title": title, "summary": "s", "repo": repo, "mode": "source", "head": head,
+               "nodes": [], "path": [], "files": {}}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f'<html><body><script type="application/json" id="code-map-data">{json.dumps(payload)}</script></body></html>'
+    )
+
+
+def _write_stack(folder: Path, title: str) -> None:
+    items = []
+    for name in ("mr-1", "mr-2"):
+        _write_map(folder / name / "index.html", f"{title} {name}")
+        items.append({"iid": int(name[3:]), "dir": name})
+    (folder / "stack.json").write_text(json.dumps({"title": title, "items": items}))
+
+
+class DiscoverTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "code-maps"
+        self.registry = Path(self.tmp.name) / "maps.json"
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_finds_single_maps_and_stack_folders_newest_first(self) -> None:
+        _write_map(self.root / "chess" / "index.html", "How chess works")
+        _write_stack(self.root / "stacks" / "adobe" / "out", "Adobe stack")
+        os.utime(self.root / "chess" / "index.html", (1, 1))
+        maps = code_map_serve.discover_maps(self.root, self.registry)
+        self.assertEqual([(m["id"], m["kind"], m["title"]) for m in maps],
+                         [("stacks-adobe", "stack", "Adobe stack"), ("chess", "map", "How chess works")])
+        self.assertEqual(maps[0]["pages"], 2)
+
+    def test_a_registered_map_outside_the_root_is_listed_with_its_profile(self) -> None:
+        elsewhere = Path(self.tmp.name) / "elsewhere" / "review" / "index.html"
+        _write_map(elsewhere, "Elsewhere")
+        map_id = code_map_serve.register_map(elsewhere, self.registry, self.root, profile="pi-personal", risk=True)
+        self.assertEqual(map_id, "review")
+        [entry] = code_map_serve.discover_maps(self.root, self.registry)
+        self.assertEqual((entry["id"], entry["profile"], entry["risk"]), ("review", "pi-personal", True))
+
+    def test_a_map_under_the_root_keeps_its_folder_id_when_registered(self) -> None:
+        _write_stack(self.root / "butler-stack-x" / "out", "X")
+        map_id = code_map_serve.register_map(self.root / "butler-stack-x" / "out", self.registry, self.root)
+        self.assertEqual(map_id, "butler-stack-x")
+        self.assertEqual([m["id"] for m in code_map_serve.discover_maps(self.root, self.registry)], ["butler-stack-x"])
+
+    def test_a_registered_map_that_was_deleted_is_dropped(self) -> None:
+        gone = Path(self.tmp.name) / "gone" / "index.html"
+        _write_map(gone, "Gone")
+        code_map_serve.register_map(gone, self.registry, self.root)
+        gone.unlink()
+        self.assertEqual(code_map_serve.discover_maps(self.root, self.registry), [])
+
+
+class HubTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "code-maps"
+        self.registry = Path(self.tmp.name) / "maps.json"
+        repo = Path(self.tmp.name) / "repo"
+        repo.mkdir()
+        for args in (["init", "-q"], ["config", "user.email", "t@e.x"], ["config", "user.name", "T"]):
+            code_map._git(repo, *args)
+        (repo / "a.py").write_text("x = 1\n")
+        code_map._git(repo, "add", "."); code_map._git(repo, "commit", "-q", "-m", "one")
+        head = code_map._git(repo, "rev-parse", "HEAD").stdout.strip()
+        _write_map(self.root / "chess" / "index.html", "How chess works", repo=str(repo), head=head)
+        _write_stack(self.root / "stacks" / "adobe" / "out", "Adobe stack")
+        self.server = code_map_serve.make_hub(
+            port=0, root=self.root, registry=self.registry, pi_bin="false", token="tok", profile="pi",
+        )
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown_all()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+    def get(self, path: str, headers: dict | None = None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request("GET", path, headers=headers or {})
+        resp = conn.getresponse()
+        body = resp.read()
+        conn.close()
+        return resp.status, resp.getheader("Location"), body
+
+    def test_the_home_page_lists_every_map_with_a_stable_link(self) -> None:
+        status, _, body = self.get("/")
+        self.assertEqual(status, 200)
+        for part in (b"How chess works", b'href="/m/chess/"', b"Adobe stack", b'href="/m/stacks-adobe/"'):
+            self.assertIn(part, body)
+
+    def test_the_map_list_is_also_json_and_says_it_is_a_hub(self) -> None:
+        status, _, body = self.get("/api/hub")
+        self.assertEqual((status, json.loads(body)["hub"]), (200, True))
+        status, _, body = self.get("/api/maps")
+        self.assertEqual([m["id"] for m in json.loads(body)["maps"]][:2].count("chess"), 1)
+
+    def test_a_map_opens_at_its_own_path_with_its_base_in_the_bridge(self) -> None:
+        status, _, body = self.get("/m/chess/")
+        self.assertEqual(status, 200)
+        self.assertIn(b'"base": "/m/chess"', body)
+        self.assertEqual(self.get("/m/nope/")[0], 404)
+
+    def test_a_stack_opens_on_its_first_mr_under_its_path(self) -> None:
+        status, location, _ = self.get("/m/stacks-adobe/")
+        self.assertEqual((status, location), (302, "/m/stacks-adobe/mr-1/"))
+        status, _, body = self.get("/m/stacks-adobe/mr-2/")
+        self.assertEqual(status, 200)
+        self.assertIn(b'"page": "mr-2"', body)
+
+    def test_the_api_works_under_the_map_path(self) -> None:
+        status, _, body = self.get("/m/chess/api/file?path=a.py", {"X-Code-Map-Token": "tok"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["lines"], ["x = 1"])
+        self.assertEqual(self.get("/m/chess/api/file?path=a.py")[0], 403)
+
+    def test_a_page_rendered_before_the_hub_reaches_its_map_through_the_referer(self) -> None:
+        # Maps rendered earlier carry page code that calls /api/... and /mr-N/ at the root.
+        ref = f"http://127.0.0.1:{self.port}/m/chess/"
+        status, _, body = self.get("/api/file?path=a.py", {"X-Code-Map-Token": "tok", "Referer": ref})
+        self.assertEqual((status, json.loads(body)["lines"]), (200, ["x = 1"]))
+        ref = f"http://127.0.0.1:{self.port}/m/stacks-adobe/mr-1/"
+        status, location, _ = self.get("/mr-2/?t=tok", {"Referer": ref})
+        self.assertEqual((status, location), (302, "/m/stacks-adobe/mr-2/"))
+        self.assertEqual(self.get("/api/file?path=a.py", {"X-Code-Map-Token": "tok"})[0], 404)
+
+    def test_a_map_rendered_after_the_hub_started_shows_up(self) -> None:
+        _write_map(self.root / "later" / "index.html", "Rendered later")
+        self.assertIn(b"Rendered later", self.get("/")[2])
+        self.assertEqual(self.get("/m/later/")[0], 200)
+
+    def test_another_host_name_cannot_read_the_hub(self) -> None:
+        self.assertEqual(self.get("/", {"Host": f"evil.example:{self.port}"})[0], 403)
+
+    def test_hub_alive_tells_a_running_hub_from_a_free_port(self) -> None:
+        self.assertTrue(code_map_serve.hub_alive(self.port))
+        import socket
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            free = s.getsockname()[1]
+        self.assertFalse(code_map_serve.hub_alive(free))
+
+    def test_a_chat_uses_the_profile_its_map_was_registered_with(self) -> None:
+        code_map_serve.register_map(self.root / "chess" / "index.html", self.registry, self.root, profile="pi-personal")
+        self.assertEqual(self.server.site("chess").profile, "pi-personal")
+        self.assertEqual(self.server.site("stacks-adobe").profile, "pi")
+
+
+class IdleChatTests(ServerCase):
+    def test_idle_chats_close_but_the_server_keeps_running(self) -> None:
+        status, body = self.request("POST", "/api/chat", {"title": "q"}, self.auth())
+        chat_id = json.loads(body)["id"]
+        chat = self.server.chats[chat_id]
+        self.assertEqual(self.server.close_idle_chats(idle_seconds=60, now=chat.last_seen + 30), [])
+        self.assertEqual(self.server.close_idle_chats(idle_seconds=60, now=chat.last_seen + 61), [chat_id])
+        self.assertNotIn(chat_id, self.server.chats)
+        self.assertEqual(self.request("GET", "/")[0], 200)
+
+
+class HubPortTests(unittest.TestCase):
+    def test_the_hub_port_is_fixed_unless_the_environment_overrides_it(self) -> None:
+        self.assertEqual(code_map_serve.hub_port({}), 7770)
+        self.assertEqual(code_map_serve.hub_port({"CODE_MAP_PORT": "8123"}), 8123)
+
+    def test_serve_takes_an_optional_target(self) -> None:
+        self.assertIsNone(code_map.build_parser().parse_args(["serve"]).html)
 
 
 if __name__ == "__main__":

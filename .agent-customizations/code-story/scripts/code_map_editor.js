@@ -14,6 +14,8 @@
   const LIFE = window.__cmLife;
   const ON = { signal: LIFE.signal };
   const BRIDGE = window.__CODE_MAP_BRIDGE__ || null;
+  // The hub serves each map under /m/<id>; every API call and link goes under that prefix.
+  const BASE = (BRIDGE && BRIDGE.base) || "";
   const FRAMED = window.parent !== window;
   const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const $ = (id) => document.getElementById(id);
@@ -65,13 +67,13 @@
     clearTimeout(t._timer); t._timer = setTimeout(() => t.classList.remove("on"), 2600);
   }
   async function api(path) {
-    const r = await fetch(path, { headers: { "X-Code-Map-Token": BRIDGE.token, "X-Code-Map-Page": BRIDGE.page || "" } });
+    const r = await fetch(BASE + path, { headers: { "X-Code-Map-Token": BRIDGE.token, "X-Code-Map-Page": BRIDGE.page || "" } });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || r.statusText);
     return d;
   }
   async function post(path, body) {
-    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Code-Map-Token": BRIDGE.token, "X-Code-Map-Page": BRIDGE.page || "" }, body: JSON.stringify(body || {}) });
+    const r = await fetch(BASE + path, { method: "POST", headers: { "Content-Type": "application/json", "X-Code-Map-Token": BRIDGE.token, "X-Code-Map-Page": BRIDGE.page || "" }, body: JSON.stringify(body || {}) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || r.statusText);
     return d;
@@ -1007,7 +1009,7 @@
       requestAnimationFrame(step);
     }
     function connect() {
-      chat.es = new EventSource(`/api/chat/${chat.id}/events?t=${encodeURIComponent(BRIDGE.token)}`);
+      chat.es = new EventSource(`${BASE}/api/chat/${chat.id}/events?t=${encodeURIComponent(BRIDGE.token)}`);
       chat.es.onmessage = (m) => { try { handle(JSON.parse(m.data)); } catch (e) {} };
       chat.es.onerror = () => { if (chat.es && chat.es.readyState === EventSource.CLOSED) add("err", "Lost the connection to the local server."); };
     }
@@ -1053,7 +1055,7 @@
   // own page, diffed against the MR below it.
   const STACK = DATA.stack || null;
   function stackHref(item) {
-    return BRIDGE ? `/${item.dir}/?t=${encodeURIComponent(BRIDGE.token)}` : `../${item.dir}/index.html`;
+    return BRIDGE ? `${BASE}/${item.dir}/` : `../${item.dir}/index.html`;
   }
   // Soft page swap: fetch the page and replace the body in place, so moving between MRs or picking
   // up a re-rendered map never reloads the window. Open Ask Pi chats move over to the new page.
@@ -1089,7 +1091,7 @@
     }
   }
   window.addEventListener("popstate", () => {
-    if (STACK && BRIDGE && !location.pathname.startsWith(`/${BRIDGE.page}/`)) softLoad(location.pathname + location.search);
+    if (STACK && BRIDGE && !location.pathname.startsWith(`${BASE}/${BRIDGE.page}/`)) softLoad(location.pathname + location.search);
   }, ON);
   function goStack(delta) {
     if (!STACK) return;

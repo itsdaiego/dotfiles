@@ -9,7 +9,8 @@ M=<code-story skill dir>/scripts/code_map.py
 python3 "$M" scan <repo> --under <subdir>          # file-level import graph (JSON) when no graphify graph exists
 python3 "$M" check <spec.json> --show-notes        # validate and show every note beside its real source line
 python3 "$M" render <spec.json> --out <dir>/index.html
-python3 "$M" serve <dir>/index.html                # open it with live Ask Pi chats and whole-repo navigation
+python3 "$M" serve <dir>/index.html                # list it on the hub (port 7770) with live Ask Pi chats; returns at once
+python3 "$M" serve                                 # just make sure the hub runs; its home page lists every map
 python3 "$M" mrs --project group/repo --search "text"        # list matching MRs, every page
 python3 "$M" stack --project group/repo --mr 30806           # find the whole stack around one MR
 python3 "$M" render-stack <manifest.json> --out-dir <dir> --allow-pending   # one map per MR; unfinished ones show "being written"
@@ -45,11 +46,15 @@ Keep each map in its own folder under `/tmp/code-maps/<repository>-<slug>/`, nex
 
 ## Serving a map
 
-`code_map.py serve <index.html>` serves the page on `127.0.0.1` with a random per-launch token, then opens it in the default browser. API calls must carry the token and come from the page's own origin. Options:
+Every map on a machine is served by one hub on a fixed port: `7770`, or `CODE_MAP_PORT` when it is set. The hub's home page, `http://127.0.0.1:7770/`, lists every map under `/tmp/code-maps` (or `CODE_MAP_ROOT`) and every map registered by `serve`, newest first, with a filter box. Each map keeps one address, `http://127.0.0.1:7770/m/<folder>/`, where `<folder>` is its folder under the maps root without a trailing `out` (for example `/m/butler-stack-adobe/`). A stack's address opens its first MR, and each MR has its own address below it (`/m/<folder>/mr-<iid>/`). Old tabs keep working while the hub runs, and nobody needs to remember a URL.
 
-- `--profile pi|pi-personal`: whose Pi answers. By default it is the harness that runs the command: `pi-personal` when `PI_CODING_AGENT_DIR` is `~/.pi/pi-personal`, otherwise `pi` (work). Work and personal never mix. The chat process gets the chosen profile's agent folder, and every inherited `PI_*` variable (Claude login folder, sessions folder, model) is removed first, so a work chat cannot use the personal Claude login or save into the wrong sessions folder.
+`code_map.py serve <index.html or stack folder>` registers the map in `~/.config/code-map/maps.json` (or `CODE_MAP_REGISTRY`) with the chosen profile, model, thinking level, and risk option. When a hub already answers on the port, it prints the map's address and returns. Otherwise it starts the hub as its own background process (logging to `~/.config/code-map/hub.log`), waits until it answers, prints the address, and returns. The hub outlives the session that started it, so `serve` never needs to run as a background job. `--foreground` runs the hub in the current process instead.
+
+The hub listens on `127.0.0.1` only and answers only requests whose `Host` is `127.0.0.1` or `localhost`, so a rebound DNS name cannot read a page. The page carries a random per-launch token, and every API call must send it and come from the page's own origin. A map rendered before the hub existed calls the API at the root; the hub finds its map from the page address in the `Referer` header. Options:
+
+- `--profile pi|pi-personal`: whose Pi answers this map's chats. It is stored with the map, so one hub serves work and personal maps side by side. A map under the maps root that was never registered uses the profile of the process that started the hub. By default it is the harness that runs the command: `pi-personal` when `PI_CODING_AGENT_DIR` is `~/.pi/pi-personal`, otherwise `pi` (work). Work and personal never mix. The chat process gets the chosen profile's agent folder, and every inherited `PI_*` variable (Claude login folder, sessions folder, model) is removed first, so a work chat cannot use the personal Claude login or save into the wrong sessions folder.
 - `--model` (default `pi-claude-cli/claude-opus-5-5`) and `--thinking` (default `medium`): every chat runs on Opus 5.5 through the Claude CLI provider, whatever the profile's default model is. `pi-personal` defaults to a local model, and that is not used here. The profile still decides the Claude login.
-- `--port`, `--no-open`, and `--idle-minutes` (default 120). The server stops, with every Pi it started, after that long with no page connected.
+- `--port` (default `CODE_MAP_PORT`, or 7770), `--no-open`, and `--idle-minutes` (default 120). An Ask Pi chat's Pi process stops after that long with no page watching it. The hub itself keeps running.
 
 The page reads files at the map's commit through the server (`/api/files`, `/api/file`, and `/api/definition`, which runs `git grep` for definitions), so ⌘K and go to definition reach files that are not on the map.
 
