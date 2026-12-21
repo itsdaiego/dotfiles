@@ -1056,6 +1056,40 @@
     chip(item.state === "merged" ? "ok" : item.state === "opened" ? "open" : "muted", item.state || "?");
     if (item.pipeline) chip(item.pipeline === "success" ? "ok" : item.pipeline === "failed" ? "bad" : "muted", "CI " + item.pipeline);
     if (item.open_threads) chip("warn", `${item.open_threads} open thread${item.open_threads === 1 ? "" : "s"}`);
+    if (item.ready === false) chip("pending", "map being written");
+  }
+  // Live stack: while some maps are still being written, ask the server every few seconds.
+  // The list marks MRs as their maps land, and a waiting page reloads itself when its map is ready.
+  function pollStack() {
+    if (!STACK || !BRIDGE) return;
+    const tick = () => api("/api/stack").then((data) => {
+      const byDir = new Map(data.items.map((i) => [i.dir, i]));
+      let changed = false;
+      STACK.items.forEach((it) => {
+        const now = byDir.get(it.dir);
+        if (!now) return;
+        if (now.ready !== it.ready) { it.ready = now.ready; changed = true; }
+        if (now.summary && now.summary !== it.summary) { it.summary = now.summary; changed = true; }
+      });
+      const mine = STACK.items[STACK.index];
+      if (DATA.pending && mine.ready) { toast("This MR's map is ready. Loading it."); setTimeout(() => location.reload(), 600); return; }
+      if (changed) {
+        const ready = STACK.items.filter((i) => i.ready !== false).length;
+        toast(`${ready} of ${STACK.items.length} maps ready.`);
+        const bar = document.querySelector(".cm-stack"); if (bar) bar.remove();
+        setupStack();
+      }
+      if (STACK.items.some((i) => i.ready === false)) setTimeout(tick, 3000);
+    }).catch(() => setTimeout(tick, 6000));
+    if (STACK.items.some((i) => i.ready === false)) setTimeout(tick, 1500);
+  }
+  function showPending() {
+    if (!DATA.pending) return;
+    const box = el("div", "cm-pending");
+    box.appendChild(el("div", "t", "This MR's map is still being written."));
+    box.appendChild(el("div", "s", BRIDGE ? "It appears here by itself when it is ready. Use ‹ › or the MR list to read the others meanwhile." : "Render the stack again when it is ready, or serve the folder so pages fill in by themselves."));
+    code.replaceChildren(box);
+    const graphWrap = document.querySelector(".graph-wrap"); if (graphWrap) graphWrap.appendChild(box.cloneNode(true));
   }
   function setupStack() {
     if (!STACK) return;
@@ -1089,6 +1123,7 @@
         text.appendChild(el("span", "t", it.title));
         if (it.summary) text.appendChild(el("span", "s", it.summary));
         if (it.parent && STACK.items[i - 1] && it.parent !== STACK.items[i - 1].iid) text.appendChild(el("span", "s", `stacked on !${it.parent}`));
+        if (it.ready === false) row.classList.add("pending");
         row.appendChild(text);
         row.appendChild(el("code", "head", it.head || ""));
         const chips = el("span", "chips"); stateChips(chips, it); row.appendChild(chips);
@@ -1117,6 +1152,8 @@
 
   setupStack();
   setupPrefs();
+  showPending();
+  pollStack();
   // The first file was drawn before this script ran, so sync the cursor with it now.
   if (state.file) onDrawn();
 })();

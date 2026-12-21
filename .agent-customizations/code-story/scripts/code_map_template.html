@@ -726,7 +726,8 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
   requestAnimationFrame(fit);
   showNote(null);
   const fromHash = decodeURIComponent((location.hash || "").slice(1));
-  selectNode(byId.has(fromHash) ? fromHash : DATA.path[0] || DATA.nodes[0].id);
+  // A pending stack page has no boxes yet; the editor script shows its placeholder.
+  if (DATA.nodes.length) selectNode(byId.has(fromHash) ? fromHash : DATA.path[0] || DATA.nodes[0].id);
 })();
 </script>
 <script>/*__CODE_MAP_EDITOR_JS__*/</script>

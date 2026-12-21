@@ -119,6 +119,46 @@ class FindStackTests(unittest.TestCase):
         self.assertEqual([item["iid"] for item in found["items"]], [4, 2, 9])
 
 
+class DossierTests(unittest.TestCase):
+    def test_dossier_holds_the_stat_the_diff_and_numbered_changed_files(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            git = lambda *a: subprocess.run(["git", "-C", d, *a], check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
+            git("init", "-q"); git("config", "user.email", "t@e.x"); git("config", "user.name", "T")
+            (repo / "a.py").write_text("x = 1\n"); git("add", "."); git("commit", "-q", "-m", "base")
+            base = git("rev-parse", "HEAD")
+            (repo / "a.py").write_text("x = 2\ny = 3\n")
+            (repo / "tests").mkdir(); (repo / "tests" / "test_a.py").write_text("def test():\n    assert True\n")
+            git("add", "."); git("commit", "-q", "-m", "head")
+            head = git("rev-parse", "HEAD")
+            text = stack.dossier(repo, base, head)
+        self.assertIn("2 files changed", text)
+        self.assertIn("+y = 3", text)
+        self.assertIn("## a.py at head (numbered)", text)
+        self.assertIn("     2\ty = 3", text)
+        self.assertIn("## tests/test_a.py at head (numbered)", text)
+
+
+class DossierSizeTests(unittest.TestCase):
+    def test_a_long_file_shows_numbered_windows_around_its_changes_and_the_total_stays_bounded(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            git = lambda *a: subprocess.run(["git", "-C", d, *a], check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
+            git("init", "-q"); git("config", "user.email", "t@e.x"); git("config", "user.name", "T")
+            lines = [f"value_{i} = {i}" for i in range(1, 2001)]
+            (repo / "big.py").write_text("\n".join(lines) + "\n"); git("add", "."); git("commit", "-q", "-m", "base")
+            base = git("rev-parse", "HEAD")
+            lines[999] = "value_1000 = 'changed'"
+            (repo / "big.py").write_text("\n".join(lines) + "\n"); git("commit", "-q", "-am", "head")
+            head = git("rev-parse", "HEAD")
+            text = stack.dossier(repo, base, head)
+        self.assertIn("## big.py at head (numbered windows around the changes)", text)
+        self.assertIn("  1000\tvalue_1000 = 'changed'", text)
+        self.assertIn("   970\t", text)
+        self.assertNotIn("     5\tvalue_5 = 5", text)
+        self.assertLess(len(text), 20_000)
+
+
 class ListTests(unittest.TestCase):
     def test_listing_filters_and_paginates(self) -> None:
         gitlab = FakeGitLab([mr(1, "a", "main", title="Dropbox Sign API client"), mr(2, "b", "a", title="Adobe region")])
@@ -202,6 +242,38 @@ class RenderStackTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue((out / "mr-12" / "index.html").is_file())
+
+    def test_a_missing_spec_renders_a_pending_page_when_allowed(self) -> None:
+        manifest = self.manifest()
+        (self.work / "two.json").unlink()
+        out = self.work / "out"
+        stack.render_stack(manifest, out, allow_pending=True, themes_dir=None, fonts={"ui": [], "code": []}, browser_zoom=1.0)
+        pending = code_map.extract_payload((out / "mr-12" / "index.html").read_text())
+        self.assertTrue(pending["pending"])
+        self.assertEqual(pending["nodes"], [])
+        self.assertEqual([i["ready"] for i in pending["stack"]["items"]], [True, False])
+        written = json.loads((out / "stack.json").read_text())
+        self.assertEqual([i["ready"] for i in written["items"]], [True, False])
+        self.assertEqual(written["manifest"], str(manifest.resolve()))
+        with self.assertRaises(code_map.SpecError):
+            stack.render_stack(manifest, self.work / "strict", themes_dir=None, fonts={"ui": [], "code": []}, browser_zoom=1.0)
+
+    def test_refresh_renders_only_specs_that_changed_and_now_pass(self) -> None:
+        manifest = self.manifest()
+        two = (self.work / "two.json").read_text()
+        (self.work / "two.json").unlink()
+        out = self.work / "out"
+        opts = {"themes_dir": None, "fonts": {"ui": [], "code": []}, "browser_zoom": 1.0}
+        stack.render_stack(manifest, out, allow_pending=True, **opts)
+        self.assertEqual(stack.refresh_stack(out, **opts), [])
+        (self.work / "two.json").write_text("{ broken")
+        self.assertEqual(stack.refresh_stack(out, **opts), [])  # an unfinished file stays pending
+        (self.work / "two.json").write_text(two)
+        self.assertEqual(stack.refresh_stack(out, **opts), ["mr-12"])
+        page = code_map.extract_payload((out / "mr-12" / "index.html").read_text())
+        self.assertFalse(page.get("pending"))
+        self.assertTrue(json.loads((out / "stack.json").read_text())["items"][1]["ready"])
+        self.assertEqual(stack.refresh_stack(out, **opts), [])
 
     def test_a_spec_diffed_against_the_wrong_base_is_refused(self) -> None:
         manifest = self.manifest()

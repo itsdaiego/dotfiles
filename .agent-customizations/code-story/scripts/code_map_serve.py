@@ -323,6 +323,19 @@ class Page:
         return matches[:20]
 
 
+def stack_status(stack_dir: Path) -> dict:
+    """Which MR pages are ready, with a version that changes whenever a page is re-rendered."""
+    state = json.loads((stack_dir / "stack.json").read_text())
+    items = []
+    for entry in state.get("items", []):
+        page = stack_dir / entry["dir"] / "index.html"
+        items.append({
+            "dir": entry["dir"], "iid": entry.get("iid"), "ready": bool(entry.get("ready", True)),
+            "summary": entry.get("summary", ""), "version": page.stat().st_mtime if page.is_file() else 0,
+        })
+    return {"title": state.get("title", ""), "items": items}
+
+
 def load_pages(target: Path) -> tuple[dict[str, Page], list[str]]:
     """A single map file, or a render-stack folder with one page per MR (in stack order)."""
     target = Path(target).resolve()
@@ -344,6 +357,7 @@ class CodeMapServer(ThreadingHTTPServer):
         model: str = DEFAULT_MODEL, thinking: str = DEFAULT_THINKING,
     ):
         super().__init__(address, handler)
+        self.target = Path(html_path).resolve()
         self.pages, self.order = load_pages(html_path)
         self.profile = profile
         self.pi_bin = pi_bin
@@ -355,6 +369,7 @@ class CodeMapServer(ThreadingHTTPServer):
         self.lock = threading.Lock()
         self.last_activity = time.time()
         self.active_streams = 0
+        self._stopping = False
 
     @property
     def is_stack(self) -> bool:
@@ -369,6 +384,38 @@ class CodeMapServer(ThreadingHTTPServer):
 
     def page(self, name: str) -> Page | None:
         return self.pages.get(name)
+
+    # --------------------------------------------------------- live stack
+    def _spec_mtimes(self) -> dict[str, float | None]:
+        state = json.loads((self.target / "stack.json").read_text())
+        manifest = Path(state.get("manifest") or "")
+        if not manifest.is_file():
+            return {}
+        out = {}
+        for item in json.loads(manifest.read_text()).get("items", []):
+            spec = (manifest.parent / item.get("spec", "")).resolve()
+            out[f"mr-{item['iid']}"] = spec.stat().st_mtime if spec.is_file() else None
+        return out
+
+    def watch_stack(self, interval: float = 2.0, render_options: dict | None = None) -> None:
+        """Re-render MR pages as their specs land, so an open stack fills in while maps are written.
+
+        Each tick only reads file timestamps; the specs are read and checked only when one changed.
+        """
+        import code_map_stack
+
+        seen: dict[str, float | None] = {}
+        while not self._stopping:
+            try:
+                now = self._spec_mtimes()
+                if now != seen:
+                    changed = code_map_stack.refresh_stack(self.target, **(render_options or {}))
+                    for name in changed:
+                        self.pages[name] = Page(name, self.target / name / "index.html")
+                    seen = now
+            except (OSError, ValueError):
+                pass
+            time.sleep(interval)
 
     def start_chat(self, page: Page, title: str) -> Chat:
         repo = page.repo
@@ -396,6 +443,7 @@ class CodeMapServer(ThreadingHTTPServer):
         return True
 
     def shutdown_all(self) -> None:
+        self._stopping = True
         for chat_id in list(self.chats):
             self.close_chat(chat_id)
         self.shutdown()
@@ -507,6 +555,10 @@ class Handler(BaseHTTPRequestHandler):
             query = parse_qs(urlparse(self.path).query)
             if parts[1] == "prefs":
                 return self._json(200, _prefs_module().load_prefs())
+            if parts[1] == "stack":
+                if not self.server.is_stack:
+                    return self._json(404, {"error": "not a stack"})
+                return self._json(200, stack_status(self.server.target))
             page = self._page()
             if page is None:
                 return self._json(404, {"error": "no such page in this stack"})
@@ -641,7 +693,8 @@ def serve(
         model=model, thinking=thinking,
     )
     if server.is_stack:
-        print(f"Serving a stack of {len(server.order)} MRs.", flush=True)
+        print(f"Serving a stack of {len(server.order)} MRs. Pages fill in as their specs land.", flush=True)
+        threading.Thread(target=server.watch_stack, daemon=True).start()
     url = server.url()
     print(f"Code map with Ask Pi ({server.profile}, {model}, {thinking} thinking): {url}", flush=True)
     print(f"Stop it with Ctrl-C. It also stops, with every Pi it started, after {idle_minutes} minutes "

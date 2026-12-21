@@ -703,7 +703,23 @@ def render(
     errors = validate(spec)
     if errors:
         raise SpecError(errors)
-    payload = build_payload(spec)
+    return render_payload(
+        build_payload(spec), out, themes_dir=themes_dir, default_theme=default_theme, prefs_path=prefs_path,
+        fonts=fonts, browser_zoom=browser_zoom, extra=extra,
+    )
+
+
+def render_payload(
+    payload: dict,
+    out: Path,
+    themes_dir: Path | None = _UNSET,
+    default_theme: str | None = None,
+    prefs_path: Path | None = None,
+    fonts: dict[str, list[str]] | None = None,
+    browser_zoom: float | None = None,
+    extra: dict | None = None,
+) -> Path:
+    """Write the page for a payload that is already built, such as a pending page of a stack."""
     themes = load_themes(themes_dir)
     payload["themes"] = themes
     prefs = load_prefs(prefs_path)
@@ -897,6 +913,13 @@ def build_parser() -> argparse.ArgumentParser:
     rs.add_argument("--out-dir", required=True)
     rs.add_argument("--theme")
     rs.add_argument("--themes-dir")
+    rs.add_argument("--allow-pending", action="store_true",
+                    help="render a 'being written' page for MRs whose spec is not ready, instead of stopping")
+    ds = sub.add_parser("dossier", help="write one file with an MR's diff stat, diff, and numbered changed files")
+    ds.add_argument("--repo", required=True)
+    ds.add_argument("--base", required=True)
+    ds.add_argument("--head", required=True)
+    ds.add_argument("--out", required=True)
     return parser
 
 
@@ -931,6 +954,13 @@ def main(argv: list[str] | None = None) -> int:
         return serve(
             Path(args.html), args.profile, args.port, not args.no_open, args.idle_minutes, args.model, args.thinking
         )
+    if args.command == "dossier":
+        import code_map_stack
+
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(code_map_stack.dossier(Path(args.repo), args.base, args.head))
+        print(Path(args.out).resolve())
+        return 0
     if args.command in ("mrs", "stack", "render-stack"):
         import code_map_stack
 
@@ -953,7 +983,9 @@ def main(argv: list[str] | None = None) -> int:
             options: dict[str, Any] = {"default_theme": args.theme}
             if args.themes_dir:
                 options["themes_dir"] = Path(args.themes_dir)
-            out = code_map_stack.render_stack(Path(args.manifest), Path(args.out_dir), **options)
+            out = code_map_stack.render_stack(
+                Path(args.manifest), Path(args.out_dir), allow_pending=args.allow_pending, **options
+            )
         except SpecError as exc:
             for error in exc.errors:
                 print(f"error: {error}", file=sys.stderr)

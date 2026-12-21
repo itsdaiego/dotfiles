@@ -149,3 +149,10 @@ header.tighter #meta, header.tighter #mode { display: none; }
 .filehead .path > span:not(.cm-back):not(.counts):not(.seg) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; direction: rtl; text-align: left; }
 .tabs { min-width: 0; }
 header button, header select, .filehead .counts { white-space: nowrap; flex-shrink: 0; }
+
+/* Live stack: pending maps */
+.chip.pending { color: var(--purple); border-style: dashed; border-color: var(--purple); }
+.cm-stacklist .row.pending .t { color: var(--dim); }
+.cm-pending { padding: 48px 28px; display: grid; gap: 8px; color: var(--dim); font: 14px var(--ui); }
+.cm-pending .t { color: var(--fg); font-size: 16px; font-weight: 600; }
+.graph-wrap .cm-pending { position: absolute; inset: 0; place-content: center; text-align: center; }

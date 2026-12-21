@@ -162,58 +162,185 @@ def _same_commit(repo: Path, a: str | None, b: str | None) -> bool:
     return bool(ra) and ra == rb
 
 
-def render_stack(manifest_path: Path, out_dir: Path, **render_options: Any) -> Path:
+def _check_item(manifest_dir: Path, item: dict) -> tuple[dict | None, list[str], float | None]:
+    """Load and check one MR's spec: (spec, problems, spec file mtime). A missing file is (None, [...], None)."""
+    tag = f"!{item.get('iid')}"
+    spec_ref = item.get("spec")
+    if not spec_ref:
+        return None, [f"{tag} has no 'spec'"], None
+    spec_path = (manifest_dir / spec_ref).resolve()
+    if not spec_path.is_file():
+        return None, [f"{tag}: spec {spec_path} does not exist"], None
+    mtime = spec_path.stat().st_mtime
+    try:
+        spec = json.loads(spec_path.read_text())
+    except ValueError as exc:
+        return None, [f"{tag}: spec {spec_path} is not valid JSON yet ({exc})"], mtime
+    errors = [f"{tag}: {e}" for e in code_map.validate(spec)]
+    repo = Path(spec.get("repo", "."))
+    if not errors and spec.get("mode") == "diff":
+        # A stacked MR is diffed against its own base, the MR below it, never against main.
+        if not _same_commit(repo, spec.get("base"), item.get("base")):
+            errors.append(f"{tag}: spec base {spec.get('base')} is not the MR's base {item.get('base')}")
+        if not _same_commit(repo, spec.get("head"), item.get("head")):
+            errors.append(f"{tag}: spec head {spec.get('head')} is not the MR's head {item.get('head')}")
+    return (None if errors else spec), errors, mtime
+
+
+def _nav(items: list[dict], ready: list[bool]) -> list[dict]:
+    return [
+        {
+            "iid": item["iid"], "title": item.get("title", ""), "summary": item.get("summary", ""),
+            "state": item.get("state"), "draft": item.get("draft", False), "head": (item.get("head") or "")[:8],
+            "pipeline": item.get("pipeline"), "open_threads": item.get("open_threads", 0),
+            "url": item.get("url", ""), "parent": item.get("parent"), "dir": f"mr-{item['iid']}", "ready": ok,
+        }
+        for item, ok in zip(items, ready)
+    ]
+
+
+def _pending_payload(item: dict, repo: str | None) -> dict:
+    return {
+        "title": item.get("title", f"MR {item.get('iid')}"),
+        "question": "",
+        "summary": "This MR's map is still being written. The page reloads by itself when it is ready.",
+        "pending": True, "mode": "diff", "repo": repo or "", "repoName": Path(repo).name if repo else "",
+        "head": item.get("head"), "base": item.get("base"),
+        "layers": [], "nodes": [], "edges": [], "path": [], "files": {}, "generatedAt": "",
+    }
+
+
+def _write_page(out_dir: Path, nav: list[dict], index: int, title: str, spec: dict | None, item: dict,
+                repo: str | None, render_options: dict) -> None:
+    extra = {"stack": {"title": title, "items": nav, "index": index}}
+    target = out_dir / nav[index]["dir"] / "index.html"
+    if spec is not None:
+        code_map.render(spec, target, extra=extra, **render_options)
+    else:
+        code_map.render_payload(_pending_payload(item, repo), target, extra=extra, **render_options)
+
+
+def _write_index(out_dir: Path, title: str, nav: list[dict], manifest_path: Path, mtimes: list[float | None]) -> None:
+    (out_dir / "stack.json").write_text(json.dumps({
+        "title": title, "manifest": str(manifest_path.resolve()),
+        "items": [{**n, "spec_mtime": m} for n, m in zip(nav, mtimes)],
+    }, indent=1))
+    first = nav[0]["dir"] if nav else ""
+    (out_dir / "index.html").write_text(
+        f'<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url={first}/index.html">'
+        f'<title>{html.escape(title)}</title><a href="{first}/index.html">Open the stack</a>'
+    )
+
+
+def render_stack(manifest_path: Path, out_dir: Path, *, allow_pending: bool = False, **render_options: Any) -> Path:
     """Render one page per MR into out_dir/mr-<iid>/, each with the stack bar, plus a stack.json and index.
 
+    With allow_pending, an MR whose spec is missing, unfinished, or failing gets a "being written"
+    page instead of stopping the render, so a stack can open before every map is done.
     render_options go to code_map.render unchanged (themes_dir, default_theme, fonts, browser_zoom),
     and only when the caller gives them, so render keeps its own defaults.
     """
     manifest_path = Path(manifest_path)
     manifest = json.loads(manifest_path.read_text())
     items = manifest.get("items") or []
-    errors: list[str] = []
-    specs = []
-    for item in items:
-        tag = f"!{item.get('iid')}"
-        spec_ref = item.get("spec")
-        if not spec_ref:
-            errors.append(f"{tag} has no 'spec'")
-            continue
-        spec_path = (manifest_path.parent / spec_ref).resolve()
-        if not spec_path.is_file():
-            errors.append(f"{tag}: spec {spec_path} does not exist")
-            continue
-        spec = json.loads(spec_path.read_text())
-        errors += [f"{tag}: {e}" for e in code_map.validate(spec)]
-        repo = Path(spec.get("repo", "."))
-        if spec.get("mode") == "diff":
-            # A stacked MR is diffed against its own base, the MR below it, never against main.
-            if not _same_commit(repo, spec.get("base"), item.get("base")):
-                errors.append(f"{tag}: spec base {spec.get('base')} is not the MR's base {item.get('base')}")
-            if not _same_commit(repo, spec.get("head"), item.get("head")):
-                errors.append(f"{tag}: spec head {spec.get('head')} is not the MR's head {item.get('head')}")
-        specs.append(spec)
-    if errors:
+    title = manifest.get("title", "Stack")
+    checked = [_check_item(manifest_path.parent, item) for item in items]
+    errors = [e for _, errs, _ in checked for e in errs]
+    if errors and not allow_pending:
         raise code_map.SpecError(errors)
-
+    specs = [spec for spec, _, _ in checked]
+    repo = next((spec.get("repo") for spec in specs if spec), None)
+    nav = _nav(items, [spec is not None for spec in specs])
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    nav = [
-        {
-            "iid": item["iid"], "title": item.get("title", ""), "summary": item.get("summary", ""),
-            "state": item.get("state"), "draft": item.get("draft", False), "head": (item.get("head") or "")[:8],
-            "pipeline": item.get("pipeline"), "open_threads": item.get("open_threads", 0),
-            "url": item.get("url", ""), "parent": item.get("parent"), "dir": f"mr-{item['iid']}",
-        }
-        for item in items
-    ]
     for index, (item, spec) in enumerate(zip(items, specs)):
-        stack_data = {"title": manifest.get("title", "Stack"), "items": nav, "index": index}
-        code_map.render(spec, out_dir / nav[index]["dir"] / "index.html", extra={"stack": stack_data}, **render_options)
-    (out_dir / "stack.json").write_text(json.dumps({"title": manifest.get("title", "Stack"), "items": nav}, indent=1))
-    first = nav[0]["dir"] if nav else ""
-    (out_dir / "index.html").write_text(
-        f'<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url={first}/index.html">'
-        f'<title>{html.escape(manifest.get("title", "Stack"))}</title><a href="{first}/index.html">Open the stack</a>'
-    )
+        _write_page(out_dir, nav, index, title, spec, item, repo, render_options)
+    _write_index(out_dir, title, nav, manifest_path, [m if spec else None for spec, _, m in checked])
     return out_dir
+
+
+def refresh_stack(out_dir: Path, **render_options: Any) -> list[str]:
+    """Re-render the MR pages whose spec changed since the last render and now passes. Returns their dirs.
+
+    A spec that is missing, half-written, or failing keeps its pending page. Pages that are already
+    rendered keep their baked stack bar; open pages learn the new ready set from /api/stack.
+    """
+    out_dir = Path(out_dir)
+    state = json.loads((out_dir / "stack.json").read_text())
+    manifest_path = Path(state["manifest"])
+    manifest = json.loads(manifest_path.read_text())
+    items = manifest.get("items") or []
+    old = {entry["dir"]: entry for entry in state.get("items", [])}
+    checked = [_check_item(manifest_path.parent, item) for item in items]
+    ready = []
+    mtimes = []
+    changed_index = []
+    for index, (item, (spec, _, mtime)) in enumerate(zip(items, checked)):
+        entry = old.get(f"mr-{item['iid']}", {})
+        if spec is not None and (not entry.get("ready") or entry.get("spec_mtime") != mtime):
+            changed_index.append(index)
+        ready.append(spec is not None or bool(entry.get("ready")))
+        mtimes.append(mtime if spec is not None else entry.get("spec_mtime"))
+    if not changed_index:
+        return []
+    nav = _nav(items, ready)
+    repo = next((spec.get("repo") for spec, _, _ in checked if spec), None)
+    for index in changed_index:
+        _write_page(out_dir, nav, index, state.get("title", "Stack"), checked[index][0], items[index], repo, render_options)
+    _write_index(out_dir, state.get("title", "Stack"), nav, manifest_path, mtimes)
+    return [nav[i]["dir"] for i in changed_index]
+
+
+_HUNK_NEW = __import__("re").compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", __import__("re").M)
+
+
+def dossier(repo: Path, base: str, head: str, *, whole_file_lines: int = 400, window: int = 30,
+            max_diff: int = 80_000, budget: int = 160_000) -> str:
+    """Everything a spec writer reads first, in one file: the stat, the diff, and the changed files at head.
+
+    Reading this once replaces a dozen separate git calls, each of which costs a model round trip.
+    Short files appear whole with line numbers; long ones as numbered windows around their changes,
+    and the whole file stays under `budget` characters, so it fits comfortably in a model's context.
+    """
+    git = lambda *a: code_map._git(Path(repo), *a).stdout  # noqa: E731
+    parts = [f"# Dossier {base[:10]}..{head[:10]}", "", "## Stat", "```", git("diff", "--stat", base, head).rstrip(), "```"]
+    diff = git("diff", "-U5", base, head)
+    note = "" if len(diff) <= max_diff else f"\n... diff cut at {max_diff} characters; read the rest with git diff."
+    parts += ["", "## Diff", "```diff", diff[:max_diff].rstrip() + note, "```"]
+    used = sum(len(p) + 1 for p in parts)
+    changed = [line for line in git("diff", "--name-only", "--diff-filter=AMR", base, head).splitlines() if line]
+    skipped = []
+    for path in changed:
+        text = git("show", f"{head}:{path}")
+        if "\0" in text[:2000]:
+            continue
+        lines = text.splitlines()
+        if len(lines) <= whole_file_lines:
+            heading = f"## {path} at head (numbered)"
+            body = "\n".join(f"{i:6d}\t{line}" for i, line in enumerate(lines, 1))
+        else:
+            # Numbered windows around each changed range, merged where they touch.
+            ranges = []
+            for m in _HUNK_NEW.finditer(git("diff", "-U0", base, head, "--", path)):
+                start, count = int(m.group(1)), int(m.group(2) or 1)
+                ranges.append([max(1, start - window), min(len(lines), start + max(count, 1) - 1 + window)])
+            merged: list[list[int]] = []
+            for r in sorted(ranges):
+                if merged and r[0] <= merged[-1][1] + 1:
+                    merged[-1][1] = max(merged[-1][1], r[1])
+                else:
+                    merged.append(r)
+            heading = f"## {path} at head (numbered windows around the changes)"
+            body = "\n...\n".join(
+                "\n".join(f"{i:6d}\t{lines[i - 1]}" for i in range(a, b + 1)) for a, b in merged
+            )
+        block = ["", heading, "```", body, "```"]
+        size = sum(len(p) + 1 for p in block)
+        if used + size > budget:
+            skipped.append(path)
+            continue
+        parts += block
+        used += size
+    if skipped:
+        parts += ["", "## Not included (size budget)", *[f"- {p}: read with git show {head[:10]}:<path>" for p in skipped]]
+    return "\n".join(parts) + "\n"
