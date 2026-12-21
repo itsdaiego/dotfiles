@@ -112,6 +112,16 @@
 - The `brain` skill rewrites `~/.ai/eve/brain.md` after each full sweep.
 - Never store secrets, tokens, customer data, or message bodies there. Store a one-line summary and a link.
 
+## Butler heavy commands
+
+- Several agents often work in the Butler monorepo at the same time. Heavy checks from more than one session use all of the Mac's CPU and RAM. CI runs the full checks on every MR, so do not run them locally.
+- Do not run these locally: `just verify-all`, any `buildAndTest.sh`, `./typeCheck.sh`, `pnpm build`, `pnpm start:dev`, `pnpm test` without a test file, or `./start.sh` unless Daiego asks to use the app.
+- Run `just verify` and the tests for the files you changed. For pytest, use `uv run pytest -m <marker> <file>` without `-n`. For jest, use `CI=true TZ=UTC pnpm test --watchAll=false --maxWorkers=2 <file> -t "<name>"`. Do not put `--` after `pnpm test`: jest then reads `-t` as a path pattern, and a worktree name that contains the word selects the whole suite.
+- The first jest run in a fresh worktree indexes the whole frontend. Run jest only when the change needs a frontend test.
+- Run `codegen.sh` once, after the last DTO change.
+- If a heavy command of yours is killed, do not start it again. Daiego probably stopped it on purpose.
+- The reasons and cheaper alternatives are in `~/.ai/eve/butler-heavy-commands.md`.
+
 ## Tool-specific instructions
 
 - Before changing or diagnosing a configured desktop tool, read its `AGENTS.md` under `~/Documents/code-stuff/dotfiles/<tool>/`. Yabai work must follow `~/Documents/code-stuff/dotfiles/yabai/AGENTS.md`.
