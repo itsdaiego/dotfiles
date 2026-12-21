@@ -8,7 +8,8 @@ The `code-story` skill draws an interactive code map: a layered graph of the cod
 M=<code-story skill dir>/scripts/code_map.py
 python3 "$M" scan <repo> --under <subdir>          # file-level import graph (JSON) when no graphify graph exists
 python3 "$M" check <spec.json> --show-notes        # validate and show every note beside its real source line
-python3 "$M" render <spec.json> --out <dir>/index.html --open
+python3 "$M" render <spec.json> --out <dir>/index.html
+python3 "$M" serve <dir>/index.html                # open it with live Ask Pi chats and whole-repo navigation
 python3 "$M" themes                                # list theme slugs
 ```
 
@@ -23,7 +24,25 @@ Keep each map in its own folder under `/tmp/code-maps/<repository>-<slug>/`, nex
 - **Explanation panel:** sits under the graph and shows the selected node's `detail`: a kicker like "Step 4 of 8 · Domain", the label, a clickable `file:start-end`, a few paragraphs of context, and "from / to" links to neighboring nodes. Prev and Next buttons walk the path. Drag the divider above it to resize it, or press `e` (or the **Explain** button) to hide it. In the detail text, `` `code` `` renders as inline code, a line starting with `- ` becomes a bullet, and `L123` becomes a link that jumps the editor to line 123 of the node's file. In diff mode, a link to an unchanged line switches the editor to the full file.
 - **Layout:** **Swap** (or `s`) puts the code editor on the left and the graph on the right. Both panes resize with the vertical divider. The page remembers the side, the panel height, and whether the panel is shown.
 - **Critical path bar:** the numbered steps in order. Use `←`/`→` (or `j`/`k`) to walk them.
+- **Navigation:** ⌘-click (Ctrl-click elsewhere) a name to go to its definition, and hold ⌘ to see which names are links. F12 does the same at the cursor. ⌘K (or **Go to…**) opens a fuzzy finder over the map's boxes and files, and over every file in the repository when the map is served; type `path:123` to land on a line. `⌥←`/`⌥→` and the ← → buttons by the file name go back and forward. Click the code, then press `/` to search the open file (smart case), with `n`/`N` for the next and previous match.
+- **Vim mode:** the **Vim** button turns on Vim keys in the editor, with a block cursor and a mode tag. Supported: `hjkl` and arrows with counts, `w b e`, `0 ^ $`, `gg`, `G`, `123G`, `{ }`, `Ctrl-d/u/f/b`, `zz`, `/ n N * #`, `:123`, `:e path`, `:noh`, `gd` (go to definition), `Ctrl-o`/`Ctrl-i` (jump back and forward), `v`/`V` (select), `y` (copy), and `ga` (ask Pi about the line or selection).
+- **Ask Pi:** select code, explanation text, or an earlier answer, then click **Ask Pi** next to the selection or press ⌘I. Right-click a box to ask about it. The header's **Ask Pi** asks about the current step. Each question opens its own draggable, resizable chat window that you can minimize; several can stay open while you read. The first message carries the selection with its `path:line` range, and you can paste or drop images. Pi's answers stream in, and `path:line` references in them open in the editor. Where the chat goes depends on how the page was opened:
+  - **Served** (`code_map.py serve`): a live chat. Each window is one `pi --mode rpc` process in the map's repository, with read-only tools (`read`, `grep`, `find`, `ls`), no MCP servers, and the map's summary, commit, and path in its system prompt. Sessions are saved, so `/resume` in the repository lists them.
+  - **Inside a Pi Pocket artifact:** the message goes into the session's message box for you to send. Pocket only allows one-way messages, so answers appear in the Pocket chat.
+  - **Opened as a plain file:** the window shows the `serve` command to start a live chat and copies the prompt.
+- **Fonts and zoom:** **Aa** picks the interface font and the code font from the fonts installed on the machine (from `fc-list`, monospaced fonts for code), or any other family by name, plus the code size and the page zoom. The page opens at 170% by default. In Firefox it reads the zoom Firefox already applies to the page's address and scales itself by the difference, so the total is exactly the chosen zoom.
+- **Saved choices:** theme, fonts, code size, zoom, Vim mode, and the swapped layout are saved in `~/.config/code-map/prefs.json` (override with `CODE_MAP_PREFS`). The renderer bakes them into every new map, and the server reads and writes them, so a choice made in one map follows every map, whatever the port. The browser keeps a copy too, and the newest choice wins.
 - **Editor:** tabs for opened files, the file's one-line summary, and the selected node's summary. The node's line range is highlighted and scrolled into view. A dot in the gutter marks each line that has a note, and the note appears dimmed at the end of that line. Clicking a line shows its note in the bar at the bottom. `[` and `]` jump between notes. In diff mode, changed files open as a diff with old and new line numbers, and a Diff/File switch shows the whole file at head. Unchanged files open as source.
+
+## Serving a map
+
+`code_map.py serve <index.html>` serves the page on `127.0.0.1` with a random per-launch token, then opens it in the default browser. API calls must carry the token and come from the page's own origin. Options:
+
+- `--profile pi|pi-personal`: whose Pi answers. By default it is the harness that runs the command: `pi-personal` when `PI_CODING_AGENT_DIR` is `~/.pi/pi-personal`, otherwise `pi` (work). Work and personal never mix. The chat process gets the chosen profile's agent folder, and every inherited `PI_*` variable (Claude login folder, sessions folder, model) is removed first, so a work chat cannot use the personal Claude login or save into the wrong sessions folder.
+- `--model` (default `pi-claude-cli/claude-opus-5-5`) and `--thinking` (default `medium`): every chat runs on Opus 5.5 through the Claude CLI provider, whatever the profile's default model is. `pi-personal` defaults to a local model, and that is not used here. The profile still decides the Claude login.
+- `--port`, `--no-open`, and `--idle-minutes` (default 120). The server stops, with every Pi it started, after that long with no page connected.
+
+The page reads files at the map's commit through the server (`/api/files`, `/api/file`, and `/api/definition`, which runs `git grep` for definitions), so ⌘K and go to definition reach files that are not on the map.
 
 ## Spec
 
