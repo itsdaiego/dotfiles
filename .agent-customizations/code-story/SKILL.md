@@ -86,9 +86,10 @@ Use the fastest map available, then confirm every step by reading the source.
    - Label every edge with what crosses it (`JSON`, `user_id`, `enqueue`, `upsert`, `props`).
    - Give each node on the path a `detail` of 2–4 short paragraphs: what it does in this flow, what it receives and from where, what it hands to the next step, and what a reader would miss. In diff mode, also say what changed, why, and what could break. Link every line you discuss with `L123`.
    - Add a one-line note on each line a reader must understand: guards, branches, writes, outbound calls, defaults, and the changed lines that matter. Use `"side": "old"` for a deleted line that explains a change.
-2. Run `python3 "$M" check <spec> --show-notes`. Fix every error. Read every preview line, and move or rewrite each note or `L123` link that does not describe the source line beside it.
-3. Run `python3 "$M" render <spec> --out /tmp/code-maps/<repository>-<slug>/index.html --open`. On a machine without `open`, give the path.
-4. If a browser tool is available, load the page once. Check that there are no console errors, that the boxes are readable, and that the first step opens on the right lines.
+2. Humanize the map text. Load the `humanizer` skill and apply it in embedded mode to every piece of prose in the spec: `title`, `question`, `summary`, each node's `summary` and `detail`, each file's `summary`, every note, and every edge label. Remove its tells, such as "not X but Y" or "instead of" contrasts, fragment openers and closers ("New helper.", "Unchanged."), metaphors, forced triads, and dashes used as connectors. Leave code, identifiers, paths, numbers, and `L123` links exactly as they are. Do not add a fact the code does not support.
+3. Run `python3 "$M" check <spec> --show-notes`. Fix every error. Read every preview line, and move or rewrite each note or `L123` link that does not describe the source line beside it.
+4. Run `python3 "$M" render <spec> --out /tmp/code-maps/<repository>-<slug>/index.html --open`. On a machine without `open`, give the path.
+5. If a browser tool is available, load the page once. Check that there are no console errors, that the boxes are readable, and that the first step opens on the right lines.
 
 ## Chat answer
 
@@ -100,4 +101,6 @@ Use the fastest map available, then confirm every step by reading the source.
 - **Risk**, only when asked. See "MR risk (opt-in)".
 - **Knobs and edges**, only for settings, toggles, limits, retries, or failure modes that change behavior. **Unclear**, only for real gaps.
 
-Before you answer, confirm the commit has not moved. Use short, plain, active-voice sentences. Define a project term the first time it matters. Keep identifiers, paths, and commands exact.
+When the user asks for a per-file list, such as one line for each changed file, read every file's diff before you write it. Give each file one plain sentence about what it does in this change, group the files by area, and mark generated files, data files, and call-site-only updates as such.
+
+Before you answer, confirm the commit has not moved. Apply the `humanizer` skill in embedded mode to all chat prose, including per-file lists and step lines, and leave code, paths, and identifiers untouched. Use short, plain, active-voice sentences. Define a project term the first time it matters. Keep identifiers, paths, and commands exact.
