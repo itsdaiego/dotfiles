@@ -30,6 +30,9 @@ main { display: grid; grid-template-columns: var(--left, 54%) 5px minmax(0, 1fr)
 /* Swapped: the code editor takes the left column; --left stays the graph side's width. */
 main.swapped { grid-template-columns: minmax(0, 1fr) 5px var(--left, 54%); }
 main.swapped .right { order: 0; } main.swapped .resizer { order: 1; } main.swapped .left { order: 2; }
+/* Zoomed (Ctrl+B z, like tmux): the code editor fills the window; the same keys bring the graph back. */
+main.zoomed, main.zoomed.swapped { grid-template-columns: minmax(0, 1fr); }
+main.zoomed .left, main.zoomed .resizer { display: none; }
 header button.tool { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 3px 9px; cursor: pointer; color: var(--dim); font-size: 12px; }
 header button.tool:hover { color: var(--fg); border-color: var(--accent-soft); }
 header button.tool.on { color: var(--fg); border-color: var(--accent-soft); }
@@ -161,7 +164,7 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
     <span class="tag" id="mode"></span>
     <span class="meta" id="meta"></span>
     <span class="spacer"></span>
-    <span class="meta hints"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> steps &nbsp; <kbd>&#8984;K</kbd> files &nbsp; <kbd>/</kbd> search &nbsp; <kbd>&#8984;</kbd>-click definition</span>
+    <span class="meta hints"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> steps &nbsp; <kbd>&#8984;K</kbd> files &nbsp; <kbd>/</kbd> search &nbsp; <kbd>&#8984;</kbd>-click definition &nbsp; <kbd>^B z</kbd> zoom code</span>
     <button class="tool" id="cm-goto" title="Go to any file or box (&#8984;K)">Go to&hellip;</button>
     <button class="tool" id="cm-vim" title="Vim keys in the code editor (click the code first)">Vim</button>
     <button class="tool" id="cm-ask" title="Ask Pi about the selection or the current step (&#8984;I)">Ask Pi</button>
@@ -675,6 +678,9 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
   function load(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
 
   function setSwapped(on) { $("main").classList.toggle("swapped", on); store("code-map-swapped", on ? "1" : "0"); requestAnimationFrame(fit); }
+  // Zoom is per page view, like tmux: it is not remembered. Hiding the graph leaves its pan and zoom
+  // alone, so coming back shows the same spot the reader was looking at.
+  function setZoomed(on) { $("main").classList.toggle("zoomed", on); }
   function setDetail(on) { document.querySelector(".left").classList.toggle("detail-hidden", !on); $("toggle-detail").classList.toggle("on", on); store("code-map-detail", on ? "1" : "0"); requestAnimationFrame(fit); }
 
   function setupPanels() {
@@ -694,6 +700,31 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
   }
 
   function setupKeys() {
+    // Ctrl+B is a tmux-style prefix: Ctrl+B then z toggles the zoomed editor. Ctrl+B is also Vim's
+    // page up, so when no z follows within a second, the editor gets its Ctrl+B after all.
+    let prefix = null;
+    const replayCtrlB = (target) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "b", code: "KeyB", ctrlKey: true, bubbles: true, cancelable: true }));
+    document.addEventListener("keydown", (e) => {
+      if (!e.isTrusted) return;
+      if (prefix) {
+        if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
+        const { target, timer } = prefix; prefix = null; clearTimeout(timer);
+        if ((e.key === "z" || e.key === "Z") && !e.metaKey && !e.altKey) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          setZoomed(!$("main").classList.contains("zoomed"));
+          return;
+        }
+        if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); return; }
+        replayCtrlB(target);
+        return;
+      }
+      if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === "b" || e.key === "B")) {
+        const t = e.target;
+        if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT") return;
+        e.preventDefault(); e.stopImmediatePropagation();
+        prefix = { target: t, timer: setTimeout(() => { if (prefix) { const p = prefix; prefix = null; replayCtrlB(p.target); } }, 1000) };
+      }
+    }, { ...ON, capture: true });
     document.addEventListener("keydown", (e) => {
       const t = e.target;
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -725,7 +756,7 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3p
   window.__codeMap = {
     DATA, state, byId, el, openFile, selectNode, highlightInto, stepBy,
     selectRow: (tr) => selectLine(tr, DATA.files[state.file], tr.codeRow),
-    applyTheme, setSwapped, fit,
+    applyTheme, setSwapped, setZoomed, fit,
   };
   setupThemes(); setupHeader(); computeLayout(); drawGraph(); drawSteps(); setupPanZoom(); setupKeys(); setupResizer(); setupPanels();
   requestAnimationFrame(fit);
