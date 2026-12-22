@@ -167,6 +167,22 @@ def page_config(token: str, profile: str, zoom_of=None, page: str = "", base: st
     return {"token": token, "profile": profile, "browserZoom": zoom_of("127.0.0.1"), "page": page, "base": base}
 
 
+def current_page(html: str, loader: Any = None) -> str:
+    """Rebuild a rendered page from its saved data with today's template, editor code, and themes.
+
+    A map keeps the page code and palette it was rendered with, so later fixes and features would
+    never reach older maps. Rebuilding at serve time gives every map the current version.
+    """
+    try:
+        payload = _extract_payload(html)
+    except (ValueError, json.JSONDecodeError):
+        return html
+    themes = (loader or _prefs_module().load_themes)()
+    if themes:
+        payload["themes"] = themes
+    return _prefs_module().page_html(payload)
+
+
 def inject_bridge(html: str, config: dict) -> str:
     data = json.dumps(config).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     tag = f"<script>window.__CODE_MAP_BRIDGE__ = {data};</script>\n"
@@ -1240,7 +1256,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._redirect(f"{site.base}/{site.order[0]}/")
                 page = site.page(page_name)
                 config = page_config(self.server.token, site.profile, page=page_name, base=site.base)
-                html = inject_bridge(page.html_path.read_text(), config)
+                html = inject_bridge(current_page(page.html_path.read_text()), config)
                 return self._send(200, html.encode(), "text/html; charset=utf-8")
         if parts[:1] == ["api"] and len(parts) == 2:
             if not self._header_token_ok():

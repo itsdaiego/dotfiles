@@ -794,6 +794,35 @@ class IdleChatTests(ServerCase):
         self.assertEqual(self.request("GET", "/")[0], 200)
 
 
+class FreshThemeTests(unittest.TestCase):
+    def test_a_served_page_gets_the_current_themes_not_the_ones_baked_in_at_render_time(self) -> None:
+        old = [{"slug": "4coder", "name": "4coder", "colors": {"purple": "#A970FF"}}]
+        payload = {"title": "t", "themes": old, "defaultTheme": "4coder", "note": "</script> & <b>"}
+        data = json.dumps(payload).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+        html = f'<html><body><script type="application/json" id="code-map-data">{data}</script></body></html>'
+        fresh = [{"slug": "4coder", "name": "4coder", "colors": {"purple": "#B8913A"}}]
+        out = code_map_serve.current_page(html, lambda: fresh)
+        result = code_map.extract_payload(out)
+        self.assertEqual(result["themes"], fresh)
+        self.assertEqual(result["note"], "</script> & <b>")
+        self.assertNotIn("</script> &", out)
+
+    def test_a_served_page_gets_the_current_page_code_too(self) -> None:
+        payload = {"title": "Old map", "themes": [], "note": "</script> & <b>"}
+        data = json.dumps(payload).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+        html = f'<html><body>old page code<script type="application/json" id="code-map-data">{data}</script></body></html>'
+        out = code_map_serve.current_page(html)
+        self.assertNotIn("old page code", out)
+        self.assertIn("__CODE_MAP_BRIDGE__", code_map_serve.inject_bridge(out, {}))
+        result = code_map.extract_payload(out)
+        self.assertEqual((result["title"], result["note"]), ("Old map", "</script> & <b>"))
+        self.assertTrue(result["themes"])
+
+    def test_no_themes_found_keeps_the_baked_in_ones(self) -> None:
+        html = '<html><body><script type="application/json" id="code-map-data">{"themes": [1]}</script></body></html>'
+        self.assertEqual(code_map.extract_payload(code_map_serve.current_page(html, lambda: []))["themes"], [1])
+
+
 class HubPortTests(unittest.TestCase):
     def test_the_hub_port_is_fixed_unless_the_environment_overrides_it(self) -> None:
         self.assertEqual(code_map_serve.hub_port({}), 7770)

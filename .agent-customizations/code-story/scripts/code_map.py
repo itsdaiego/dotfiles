@@ -832,19 +832,24 @@ def render_payload(
     # A page opened from disk gets Firefox's zoom for local files; the server sends its own host's value.
     payload["browserZoom"] = browser_zoom if browser_zoom is not None else firefox_zoom("file")
     payload["defaultTheme"] = pick_default_theme(themes, default_theme, prefs.get("theme"))
+    html = page_html(payload)
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html)
+    return out
+
+
+def page_html(payload: dict) -> str:
+    """The page for a payload, built from the current template and editor code."""
     data = json.dumps(payload, ensure_ascii=False)
     # Keep the JSON inert inside <script>: no tag can close early.
     data = data.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    html = (
+    return (
         TEMPLATE.read_text()
         .replace("/*__CODE_MAP_EDITOR_CSS__*/", (SCRIPT_DIR / "code_map_editor.css").read_text())
         .replace("/*__CODE_MAP_EDITOR_JS__*/", (SCRIPT_DIR / "code_map_editor.js").read_text())
         .replace(PAYLOAD_MARKER, data)
     )
-    out = Path(out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(html)
-    return out
 
 
 def extract_payload(html: str) -> dict:
