@@ -129,7 +129,8 @@ local function stopRecording(message)
   end
 end
 
-hs.hotkey.bind({"cmd"}, "D", function()
+-- Wispr Flow owns Cmd+D. "new" leaves this hotkey off; change it to "bind" to turn it on.
+hs.hotkey.new({"cmd"}, "D", function()
   if not recording then
     os.remove(audioFile)
     local micDevice, micName = pickMicDevice()

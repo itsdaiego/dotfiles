@@ -10,7 +10,14 @@ Avoid adding a second top-level directory for an application already represented
 
 ## Voice dictation on macOS
 
-Press Cmd+D to start recording and press it again to stop. Hammerspoon records the microphone with `ffmpeg`. A local MLX Whisper daemon on `127.0.0.1:8765` transcribes the clip. Hammerspoon then copies the text to the clipboard and pastes it at the cursor. The text stays on the clipboard in case the paste goes to the wrong place.
+Wispr Flow handles dictation. Press Cmd+D to start and press it again to stop. Its settings stay outside this repository because the app rewrites them and stores personal data with them. On a new Mac, set these shortcuts in Wispr Flow:
+
+- Hands-free: Cmd+D.
+- Push-to-talk: F19. Wispr Flow requires a key here. F19 is not on a MacBook keyboard, so it does not start dictation by accident.
+
+### Local WhisperX fallback
+
+The local WhisperX setup is still here, but its Cmd+D hotkey is off. To use it, remove Cmd+D from Wispr Flow, change `hs.hotkey.new` to `hs.hotkey.bind` in `.hammerspoon/init.lua`, and restart Hammerspoon. Cmd+D then starts and stops the recording. Hammerspoon records the microphone with `ffmpeg`. A local MLX Whisper daemon on `127.0.0.1:8765` transcribes the clip. Hammerspoon then copies the text to the clipboard and pastes it at the cursor. The text stays on the clipboard in case the paste goes to the wrong place.
 
 Install Hammerspoon and `ffmpeg` with Homebrew, then run:
 
